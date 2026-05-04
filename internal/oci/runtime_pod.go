@@ -471,6 +471,13 @@ func (r *runtimePod) DeleteContainer(ctx context.Context, c *Container) error {
 	return nil
 }
 
+// DeleteRuntimeContainer deletes the OCI runtime container, but keeps the
+// conmon-rs server running. The server belongs to the pod, so DeleteContainer
+// stops it on the final removal of the infra container.
+func (r *runtimePod) DeleteRuntimeContainer(ctx context.Context, c *Container) error {
+	return r.oci.DeleteContainer(ctx, c)
+}
+
 // conmonServerStopper stops the conmon-rs server of a pod.
 type conmonServerStopper interface {
 	PID() uint32

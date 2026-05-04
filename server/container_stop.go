@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"go.podman.io/storage/pkg/truncindex"
 	"google.golang.org/grpc/codes"
@@ -83,7 +84,23 @@ func (s *Server) stopContainer(ctx context.Context, ctr *oci.Container, timeout 
 	return nil
 }
 
+// postStopCleanup runs the post-stop cleanup once per container. Both
+// StopContainer and the exit monitor trigger it.
 func (s *Server) postStopCleanup(
+	ctx context.Context,
+	ctr *oci.Container,
+	sb *sandbox.Sandbox,
+	hooks runtimehandlerhooks.RuntimeHandlerHooks,
+) {
+	// The cleanup runs only once, so a canceled request must not cut it short.
+	ctx = context.WithoutCancel(ctx)
+
+	ctr.RunPostStopCleanup(func() {
+		s.runPostStopCleanup(ctx, ctr, sb, hooks)
+	})
+}
+
+func (s *Server) runPostStopCleanup(
 	ctx context.Context,
 	ctr *oci.Container,
 	sb *sandbox.Sandbox,
@@ -103,7 +120,16 @@ func (s *Server) postStopCleanup(
 		}
 	}
 
-	if s.nri.isEnabled() {
+	statusErr := s.Runtime().UpdateContainerStatus(ctx, ctr)
+	if statusErr != nil {
+		log.Warnf(ctx, "Error updating the container status %q: %v", ctr.ID(), statusErr)
+	}
+
+	s.deleteRuntimeContainer(ctx, ctr, sb)
+
+	// The cleanup runs only once, so retry a failed update here. Otherwise the
+	// container can stay reported as running.
+	if statusErr != nil {
 		if err := s.Runtime().UpdateContainerStatus(ctx, ctr); err != nil {
 			log.Warnf(ctx, "Error updating the container status %q: %v", ctr.ID(), err)
 		}
@@ -113,9 +139,46 @@ func (s *Server) postStopCleanup(
 		log.Warnf(ctx, "NRI stop container request of %s failed: %v", ctr.ID(), err)
 	}
 
-	// persist container state at the end, so there's no window where CRI-O reports the container
-	// as stopped, but hasn't run post stop hooks.
-	if err := s.ContainerStateToDiskWithUpdate(ctx, ctr); err != nil {
+	// persist container state at the end, so a restart does not load the container
+	// as stopped before post stop hooks have run.
+	if err := s.ContainerStateToDisk(ctx, ctr); err != nil {
 		log.Warnf(ctx, "Unable to write containers %s state to disk: %v", ctr.ID(), err)
+	}
+}
+
+// deleteRetryDelay is the delay before the first retry of a failed runtime
+// delete. It doubles up to deleteRetryMaxDelay.
+var deleteRetryDelay = time.Second
+
+const deleteRetryMaxDelay = 5 * time.Minute
+
+// deleteRuntimeContainer deletes the OCI runtime container, which runs its
+// poststop hooks. It retries until the delete works, and until then the
+// container stays reported as running.
+func (s *Server) deleteRuntimeContainer(
+	ctx context.Context,
+	ctr *oci.Container,
+	sb *sandbox.Sandbox,
+) {
+	delay := deleteRetryDelay
+
+	for {
+		err := s.Runtime().DeleteRuntimeContainer(ctx, ctr)
+		if err == nil {
+			return
+		}
+
+		log.Warnf(
+			ctx,
+			"Failed to delete runtime container %s in pod sandbox %s, retrying in %s: %v",
+			ctr.Name(),
+			sb.ID(),
+			delay,
+			err,
+		)
+
+		time.Sleep(delay)
+
+		delay = min(2*delay, deleteRetryMaxDelay)
 	}
 }

@@ -1206,16 +1206,11 @@ func (r *runtimeOCI) DeleteContainer(ctx context.Context, c *Container) error {
 	_, span := log.StartSpan(ctx)
 	defer span.End()
 
-	c.opLock.Lock()
-	defer c.opLock.Unlock()
+	c.deleteLock.Lock()
+	defer c.deleteLock.Unlock()
 
 	if c.Spoofed() {
 		return nil
-	}
-
-	if c.state.OOMKilled {
-		// Collect metric by container name
-		metrics.Instance().MetricContainersOOMCountTotalDelete(c.Name())
 	}
 
 	_, err := r.runtimeCmd("delete", "--force", c.ID())
