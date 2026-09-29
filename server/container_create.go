@@ -449,6 +449,10 @@ func (s *Server) CreateContainer(
 		return nil, err
 	}
 
+	if err := validateCgroupMountMode(req.GetConfig()); err != nil {
+		return nil, err
+	}
+
 	log.Infof(ctx, "Creating container: %s", oci.LabelsToDescription(req.GetConfig().GetLabels()))
 
 	// Check if image is a file. If it is a file it might be a checkpoint archive.
@@ -987,6 +991,8 @@ func (s *Server) createSandboxContainer(
 		return nil, err
 	}
 
+	applyCgroupMountMode(specgen, containerConfig)
+
 	// Set hostname and add env for hostname
 	specgen.SetHostname(sb.Hostname())
 	specgen.AddProcessEnv("HOSTNAME", sb.Hostname())
@@ -1296,6 +1302,10 @@ func (s *Server) setupContainerMounts(
 	mounts = append(mounts, ociMounts...)
 	mounts = append(mounts, volumeMounts...)
 	mounts = append(mounts, secretMounts...)
+
+	if err := validateCgroupMountNotCovered(ctr.Config(), mounts); err != nil {
+		return err
+	}
 
 	sort.Sort(orderedMounts(mounts))
 
@@ -2216,7 +2226,9 @@ func validateNodeCgroupnsMount(
 		)
 	}
 
-	if cgroupWritable {
+	// An explicit read-only mode overrides the annotation and systemd defaults.
+	readOnly := securityContext.GetCgroupMountMode() == types.CgroupMountMode_CGROUP_MOUNT_MODE_READ_ONLY
+	if cgroupWritable && !readOnly {
 		return errors.New(
 			"writable cgroup filesystem cannot be used with cgroup namespace mode NODE for a non-privileged container",
 		)
