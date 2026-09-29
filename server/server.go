@@ -105,6 +105,10 @@ type Server struct {
 
 	// securityProfiles holds the security profiles pulled as OCI artifacts.
 	securityProfiles *securityprofile.Store
+
+	// cgroupMountModeSupported is whether the host met the requirements of a
+	// writable cgroup mount at startup.
+	cgroupMountModeSupported bool
 }
 
 // pullArguments are used to identify a pullOperation via an input image name and
@@ -581,6 +585,12 @@ func New(
 		resourceStore:            resourcestore.New(),
 		hooksRetriever:           runtimehandlerhooks.NewHooksRetriever(ctx, config),
 		artifactStore:            artifactStore,
+	}
+
+	if err := checkWritableCgroupsSupported(); err != nil {
+		log.Infof(ctx, "Not advertising the CRI cgroup mount mode: %v", err)
+	} else {
+		s.cgroupMountModeSupported = true
 	}
 
 	if s.config.EnablePodEvents {

@@ -3,6 +3,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 
@@ -21,6 +22,10 @@ func validateCgroupMountMode(config *types.ContainerConfig) error {
 
 func validateWritableCgroupMount(_ *types.ContainerConfig, _ bool) error {
 	return nil
+}
+
+func checkWritableCgroupsSupported() error {
+	return errors.New("writable cgroups require Linux")
 }
 
 func validateCgroupMountNotCovered(_ *types.ContainerConfig, _ []rspec.Mount) error {

@@ -6,6 +6,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+
+	"github.com/cri-o/cri-o/internal/config/node"
 )
 
 // The actual test suite.
@@ -59,5 +61,22 @@ var _ = t.Describe("Status", func() {
 			Expect(response).NotTo(BeNil())
 			Expect(response.GetInfo()).NotTo(BeNil())
 		})
+	})
+})
+
+var _ = t.Describe("Status cgroup mount mode", func() {
+	BeforeEach(beforeEach)
+	AfterEach(afterEach)
+
+	It("should be advertised when the host supports writable cgroups", func() {
+		setupSUT()
+
+		hasNsdelegate, err := node.CgroupHasNsdelegate()
+		Expect(err).ToNot(HaveOccurred())
+
+		response, err := sut.Status(context.Background(), &types.StatusRequest{})
+
+		Expect(err).ToNot(HaveOccurred())
+		Expect(response.GetFeatures().GetCgroupMountMode()).To(Equal(hasNsdelegate))
 	})
 })
