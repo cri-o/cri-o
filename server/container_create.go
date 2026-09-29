@@ -1272,6 +1272,10 @@ func (s *Server) setupContainerMounts(
 	mountPoint, mountLabel string,
 	ociMounts, volumeMounts []rspec.Mount,
 ) error {
+	if err := validateWritableCgroupMount(ctr.Config(), containerIDMappings != nil); err != nil {
+		return err
+	}
+
 	rootUID, rootGID := 0, 0
 
 	if containerIDMappings != nil {
@@ -2219,7 +2223,7 @@ func validateNodeCgroupnsMount(
 	securityContext *types.LinuxContainerSecurityContext,
 	cgroupWritable bool,
 ) error {
-	// Required by the CRI contract, even before CgroupMountMode is implemented.
+	// Required by the CRI contract.
 	if securityContext.GetCgroupMountMode() == types.CgroupMountMode_CGROUP_MOUNT_MODE_READ_WRITE {
 		return errors.New(
 			"cgroup mount mode READ_WRITE cannot be used with cgroup namespace mode NODE for a non-privileged container",

@@ -19,6 +19,10 @@ func validateCgroupMountMode(config *types.ContainerConfig) error {
 	return nil
 }
 
+func validateWritableCgroupMount(_ *types.ContainerConfig, _ bool) error {
+	return nil
+}
+
 func validateCgroupMountNotCovered(_ *types.ContainerConfig, _ []rspec.Mount) error {
 	return nil
 }

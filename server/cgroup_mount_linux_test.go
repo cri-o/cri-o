@@ -17,6 +17,63 @@ import (
 	"github.com/cri-o/cri-o/internal/storage"
 )
 
+func TestValidateWritableCgroupMount(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mode     types.CgroupMountMode
+		rootless bool
+		wantErr  string
+	}{
+		{
+			name:    "read-write in host network and a user namespace is rejected",
+			mode:    types.CgroupMountMode_CGROUP_MOUNT_MODE_READ_WRITE,
+			wantErr: "host-network containers in a user namespace",
+		},
+		{
+			name:     "read-write in host network under rootless CRI-O is rejected",
+			mode:     types.CgroupMountMode_CGROUP_MOUNT_MODE_READ_WRITE,
+			rootless: true,
+			wantErr:  "host-network containers in a user namespace",
+		},
+		{
+			name: "read-only in host network and a user namespace is accepted",
+			mode: types.CgroupMountMode_CGROUP_MOUNT_MODE_READ_ONLY,
+		},
+		{
+			name: "unspecified in host network and a user namespace is accepted",
+			mode: types.CgroupMountMode_CGROUP_MOUNT_MODE_UNSPECIFIED,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.rootless {
+				t.Setenv(rootlessEnvName, "1")
+			}
+
+			config := &types.ContainerConfig{Linux: &types.LinuxContainerConfig{
+				SecurityContext: &types.LinuxContainerSecurityContext{
+					CgroupMountMode:  tc.mode,
+					NamespaceOptions: &types.NamespaceOption{Network: types.NamespaceMode_NODE},
+				},
+			}}
+			usernsEnabled := !tc.rootless
+
+			err := validateWritableCgroupMount(config, usernsEnabled)
+
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("got error %v, want nil", err)
+				}
+
+				return
+			}
+
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("got error %v, want an error containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestValidateCgroupMountNotCovered(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
@@ -169,6 +226,12 @@ func TestApplyCgroupMountMode(t *testing.T) {
 			name:  "unspecified keeps the default",
 			mode:  types.CgroupMountMode_CGROUP_MOUNT_MODE_UNSPECIFIED,
 			mount: cgroupMount("rw"),
+			want:  []string{"nosuid", "noexec", "nodev", "relatime", "rw"},
+		},
+		{
+			name:  "read-write overrides the read-only default",
+			mode:  types.CgroupMountMode_CGROUP_MOUNT_MODE_READ_WRITE,
+			mount: cgroupMount("ro"),
 			want:  []string{"nosuid", "noexec", "nodev", "relatime", "rw"},
 		},
 		{
