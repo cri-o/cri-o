@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
+	"github.com/moby/sys/mountinfo"
 	rspec "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/opencontainers/runtime-tools/generate"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
@@ -21,6 +23,17 @@ func cgroupMount(accessOption string) rspec.Mount {
 		Source:      "cgroup",
 		Options:     []string{"nosuid", "noexec", "nodev", "relatime", accessOption},
 	}
+}
+
+func findCgroupMount(mounts []rspec.Mount) *rspec.Mount {
+	i := slices.IndexFunc(mounts, func(m rspec.Mount) bool {
+		return m.Destination == cgroupSysFsPath && m.Type == "cgroup"
+	})
+	if i < 0 {
+		return nil
+	}
+
+	return &mounts[i]
 }
 
 func validateCgroupMountMode(config *types.ContainerConfig) error {
@@ -134,16 +147,51 @@ func applyCgroupMountMode(specgen *generate.Generator, config *types.ContainerCo
 		return
 	}
 
-	i := slices.IndexFunc(specgen.Config.Mounts, func(m rspec.Mount) bool {
-		return m.Destination == cgroupSysFsPath && m.Type == "cgroup"
-	})
-	if i < 0 {
+	m := findCgroupMount(specgen.Config.Mounts)
+	if m == nil {
 		return
 	}
 
-	m := &specgen.Config.Mounts[i]
 	m.Options = slices.DeleteFunc(m.Options, func(option string) bool {
 		return option == "ro" || option == "rw"
 	})
 	m.Options = append(m.Options, accessOption)
+}
+
+// The kernel applies the options of a cgroup2 mount made from the host cgroup
+// namespace to the shared superblock. A mount without the host's options
+// removes them from the host.
+func preserveHostCgroupMountOptions(
+	spec *rspec.Spec,
+	mountOf func(path string) (*mountinfo.Info, error),
+) error {
+	if hasNamespace(spec, rspec.CgroupNamespace) {
+		return nil
+	}
+
+	mount := findCgroupMount(spec.Mounts)
+	if mount == nil {
+		return nil
+	}
+
+	hostMount, err := mountOf(cgroupSysFsPath)
+	if err != nil {
+		return fmt.Errorf("read host cgroup mount options: %w", err)
+	}
+
+	if hostMount.FSType != "cgroup2" {
+		return nil
+	}
+
+	for option := range strings.SplitSeq(hostMount.VFSOptions, ",") {
+		// The access mode belongs to the container's mount.
+		if option == "" || option == "rw" || option == "ro" ||
+			slices.Contains(mount.Options, option) {
+			continue
+		}
+
+		mount.Options = append(mount.Options, option)
+	}
+
+	return nil
 }
