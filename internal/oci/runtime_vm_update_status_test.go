@@ -3,6 +3,7 @@ package oci_test
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -19,16 +20,19 @@ import (
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 
 	"github.com/cri-o/cri-o/internal/oci"
+	crioconfig "github.com/cri-o/cri-o/pkg/config"
 )
 
 type fakeTaskService struct {
 	task.TaskService
 
-	killErr   error
-	killCtx   context.Context
-	stateResp *task.StateResponse
-	stateErr  error
-	stateCtx  context.Context
+	killErr     error
+	killCtx     context.Context
+	deleteErr   error
+	shutdownErr error
+	stateResp   *task.StateResponse
+	stateErr    error
+	stateCtx    context.Context
 }
 
 func (f *fakeTaskService) Kill(ctx context.Context, _ *task.KillRequest) (*emptypb.Empty, error) {
@@ -49,6 +53,20 @@ func (f *fakeTaskService) State(
 	return f.stateResp, nil
 }
 
+func (f *fakeTaskService) Delete(
+	_ context.Context,
+	_ *task.DeleteRequest,
+) (*task.DeleteResponse, error) {
+	return nil, f.deleteErr
+}
+
+func (f *fakeTaskService) Shutdown(
+	_ context.Context,
+	_ *task.ShutdownRequest,
+) (*emptypb.Empty, error) {
+	return nil, f.shutdownErr
+}
+
 func newTestContainerWithBundle(bundlePath string) *oci.Container {
 	c, err := oci.NewContainer("test-ctr-id", "test-ctr", bundlePath, "",
 		map[string]string{}, map[string]string{},
@@ -58,6 +76,23 @@ func newTestContainerWithBundle(bundlePath string) *oci.Container {
 	Expect(err).ToNot(HaveOccurred())
 
 	return c
+}
+
+// runtimeWithTaskService returns a runtime backed by the provided task service.
+func runtimeWithTaskService(ctrID string, svc *fakeTaskService) oci.RuntimeVM {
+	server, conn := net.Pipe()
+
+	DeferCleanup(func() {
+		_ = server.Close()
+		_ = conn.Close()
+	})
+
+	r := oci.NewRuntimeVMWithHandler(&crioconfig.RuntimeHandler{})
+	r.AddContainer(ctrID)
+	r.SetTask(svc)
+	r.SetClient(ttrpc.NewClient(conn))
+
+	return r
 }
 
 var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
@@ -133,6 +168,66 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 			Expect(c.State().ExitCode).ToNot(BeNil())
 			Expect(*c.State().ExitCode).To(Equal(originalExitCode))
 		})
+
+	It("should record 255 when the container was already stopped without an exit code", func() {
+		bundleDir := GinkgoT().TempDir()
+		addressPath := filepath.Join(bundleDir, "address")
+		Expect(os.WriteFile(
+			addressPath, []byte("unix:///nonexistent/shim.sock\n"), 0o644,
+		)).To(Succeed())
+
+		c := newTestContainerWithBundle(bundleDir)
+		c.SetState(&oci.ContainerState{})
+		c.State().Status = oci.ContainerStateStopped
+		c.State().Finished = time.Now()
+
+		r := oci.NewRuntimeVM()
+		Expect(r.UpdateContainerStatus(context.Background(), c)).To(Succeed())
+		Expect(c.State().ExitCode).ToNot(BeNil())
+		Expect(*c.State().ExitCode).To(Equal(int32(255)))
+	})
+
+	It("should not cache the exit code of a running task", func() {
+		bundleDir := GinkgoT().TempDir()
+		c := newTestContainerWithBundle(bundleDir)
+		c.SetState(&oci.ContainerState{})
+		c.State().Status = oci.ContainerStateCreated
+
+		r := runtimeWithTaskService(c.ID(), &fakeTaskService{stateResp: &task.StateResponse{
+			Status:     tasktypes.Status_RUNNING,
+			ExitStatus: 0,
+		}})
+
+		Expect(r.UpdateContainerStatus(context.Background(), c)).To(Succeed())
+		Expect(string(c.State().Status)).To(Equal(oci.ContainerStateRunning))
+		Expect(c.State().ExitCode).To(BeNil())
+	})
+
+	It("should keep the exit code of a stopped task after the shim disconnects", func() {
+		bundleDir := GinkgoT().TempDir()
+		c := newTestContainerWithBundle(bundleDir)
+		c.SetState(&oci.ContainerState{})
+		c.State().Status = oci.ContainerStateRunning
+
+		svc := &fakeTaskService{stateResp: &task.StateResponse{
+			Status:     tasktypes.Status_STOPPED,
+			ExitStatus: 0,
+		}}
+		r := runtimeWithTaskService(c.ID(), svc)
+
+		Expect(r.UpdateContainerStatus(context.Background(), c)).To(Succeed())
+		Expect(string(c.State().Status)).To(Equal(oci.ContainerStateStopped))
+		Expect(c.State().ExitCode).ToNot(BeNil())
+		Expect(*c.State().ExitCode).To(Equal(int32(0)))
+
+		// The shim disconnects after it reported the exit.
+		svc.stateResp = nil
+		svc.stateErr = ttrpc.ErrClosed
+
+		Expect(r.UpdateContainerStatus(context.Background(), c)).To(Succeed())
+		Expect(c.State().ExitCode).ToNot(BeNil())
+		Expect(*c.State().ExitCode).To(Equal(int32(0)))
+	})
 
 	It("should return error when shim address is unreadable", func() {
 		bundleDir := GinkgoT().TempDir()
