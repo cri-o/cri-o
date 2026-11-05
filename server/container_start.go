@@ -118,9 +118,21 @@ func (s *Server) StartContainer(
 				log.Warnf(cleanupCtx, "NRI stop failed for container %q: %v", c.ID(), err)
 			}
 
+			// The post-stop cleanup retries a failed runtime delete until it
+			// works, so wait for it only until the request deadline. It keeps
+			// running after that, and RemoveContainer waits for it.
+			removeCtx := cleanupCtx
+
+			if deadline, ok := ctx.Deadline(); ok {
+				var cancel context.CancelFunc
+
+				removeCtx, cancel = context.WithDeadline(cleanupCtx, deadline)
+				defer cancel()
+			}
+
 			// The start failed, so kill the container right away instead of
 			// waiting for a graceful stop until the request times out.
-			if err := s.removeContainerInPod(cleanupCtx, sandbox, c, 0); err != nil {
+			if err := s.removeContainerInPod(removeCtx, sandbox, c, 0); err != nil {
 				log.Warnf(cleanupCtx, "Failed to delete container in runtime %s: %v", c.ID(), err)
 			} else {
 				// RemoveContainer will not find the container any more,
@@ -128,8 +140,8 @@ func (s *Server) StartContainer(
 				s.removeSeccompNotifier(cleanupCtx, c)
 			}
 
-			// The container failed to start, so no post-stop cleanup is pending
-			// for it. Report it as exited even if its removal failed.
+			// The container failed to start, so report it as exited even if
+			// its removal failed.
 			c.SetPostStopDone()
 		} else {
 			if err := s.Runtime().UpdateContainerStatus(cleanupCtx, c); err != nil {
