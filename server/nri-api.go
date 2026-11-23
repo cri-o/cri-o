@@ -226,6 +226,10 @@ func (a *nriAPI) createContainer(
 					return fmt.Errorf("CDI device injection failed: %w", err)
 				}
 
+				if err := updateRecordedCDIDevices(s, devices); err != nil {
+					return err
+				}
+
 				return nil
 			},
 		),
@@ -233,6 +237,25 @@ func (a *nriAPI) createContainer(
 	if err := wrapgen.Adjust(adjust); err != nil {
 		return fmt.Errorf("failed to adjust container %s: %w", ctr.GetID(), err)
 	}
+
+	return nil
+}
+
+func updateRecordedCDIDevices(s *rspec.Spec, devices []string) error {
+	recorded := []string{}
+	if current := s.Annotations[annotations.CDIDevices]; current != "" {
+		err := json.Unmarshal([]byte(current), &recorded)
+		if err != nil {
+			return fmt.Errorf("failed to unmarshal CDI devices: %w", err)
+		}
+	}
+
+	bytes, err := json.Marshal(append(recorded, devices...))
+	if err != nil {
+		return fmt.Errorf("failed to marshal CDI devices: %w", err)
+	}
+
+	s.Annotations[annotations.CDIDevices] = string(bytes)
 
 	return nil
 }
