@@ -359,3 +359,84 @@ EOF
 	# The container should be able to read its cgroup files
 	crictl exec --sync "$ctr_id" cat /proc/self/cgroup
 }
+
+# Prepare a test for a non-privileged container in the node cgroup namespace
+# (KEP-5714). Must be called after start_crio.
+function setup_node_cgroupns() {
+	if ! is_cgroup_v2; then
+		skip "test requires cgroup v2"
+	fi
+	if [[ -n "$CONTAINER_UID_MAPPINGS" ]]; then
+		skip "cgroup namespace mode NODE cannot be used with user namespaces"
+	fi
+
+	# CRI-O rejects CgroupnsOptions for sandboxes, so a sandbox created
+	# successfully means that crictl dropped the field as it does not know it.
+	jq '	.metadata.name = "cgroupns-probe"
+		| .metadata.uid = "cgroupns-probe-uid"
+		| .linux.security_context.namespace_options.cgroupns_options = {"mode": 2}' \
+		"$TESTDATA"/sandbox_config.json > "$TESTDIR"/sandbox_cgroupns_probe.json
+	if probe_id=$(crictl runp "$TESTDIR"/sandbox_cgroupns_probe.json 2> "$TESTDIR"/probe.err); then
+		crictl rmp -f "$probe_id"
+		skip "crictl does not support cgroupns_options"
+	fi
+	grep -q "cgroup namespace options must not be set for sandbox" "$TESTDIR"/probe.err
+
+	# cgroupns_options.mode = NODE
+	jq '.linux.security_context.namespace_options.cgroupns_options = {"mode": 2}' \
+		"$TESTDATA"/container_sleep.json > "$newconfig"
+}
+
+@test "cgroupns NODE: fails with cgroup2-mount-hierarchy-rw annotation" {
+	create_workload_with_allowed_annotation "cgroup2-mount-hierarchy-rw.crio.io"
+	start_crio
+	setup_node_cgroupns
+
+	jq '.annotations."cgroup2-mount-hierarchy-rw.crio.io" = "true"' \
+		"$TESTDATA"/sandbox_config.json > "$sboxconfig"
+	pod_id=$(crictl runp "$sboxconfig")
+
+	run ! crictl create "$pod_id" "$newconfig" "$sboxconfig"
+	[[ "$output" == *"writable cgroup filesystem cannot be used with cgroup namespace mode NODE"* ]]
+}
+
+@test "cgroupns NODE: fails with cgroup mount mode READ_WRITE" {
+	start_crio
+	setup_node_cgroupns
+
+	# cgroup_mount_mode = CGROUP_MOUNT_MODE_READ_WRITE
+	jq '.linux.security_context.cgroup_mount_mode = 2' "$newconfig" > "$TESTDIR"/rw.json
+	pod_id=$(crictl runp "$TESTDATA"/sandbox_config.json)
+
+	run ! crictl create "$pod_id" "$TESTDIR"/rw.json "$TESTDATA"/sandbox_config.json
+	[[ "$output" == *"cgroup mount mode READ_WRITE cannot be used with cgroup namespace mode NODE"* ]]
+}
+
+@test "cgroupns NODE: fails for systemd container" {
+	start_crio
+	setup_node_cgroupns
+
+	# CRI-O mounts the cgroup filesystem writable for systemd on cgroup v2.
+	jq '.command = ["/sbin/init"] | del(.args)' "$newconfig" > "$TESTDIR"/systemd.json
+	pod_id=$(crictl runp "$TESTDATA"/sandbox_config.json)
+
+	run ! crictl create "$pod_id" "$TESTDIR"/systemd.json "$TESTDATA"/sandbox_config.json
+	[[ "$output" == *"writable cgroup filesystem cannot be used with cgroup namespace mode NODE"* ]]
+}
+
+@test "cgroupns NODE: shares the host cgroup namespace with read-only cgroupfs" {
+	start_crio
+	setup_node_cgroupns
+
+	pod_id=$(crictl runp "$TESTDATA"/sandbox_config.json)
+	ctr_id=$(crictl create "$pod_id" "$newconfig" "$TESTDATA"/sandbox_config.json)
+	crictl start "$ctr_id"
+
+	pid=$(crictl inspect "$ctr_id" | jq -r .info.pid)
+	[[ "$(readlink /proc/"$pid"/ns/cgroup)" == "$(readlink /proc/"$CRIO_PID"/ns/cgroup)" ]]
+
+	# shellcheck disable=SC2016
+	output=$(crictl exec --sync "$ctr_id" awk '$2 == "/sys/fs/cgroup" { print $4 }' /proc/mounts)
+	[[ -n "$output" ]]
+	[[ ",$output," == *",ro,"* ]]
+}
