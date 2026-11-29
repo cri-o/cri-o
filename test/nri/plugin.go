@@ -31,6 +31,7 @@ type plugin struct {
 
 	createContainer     func(*plugin, *api.PodSandbox, *api.Container) (*api.ContainerAdjustment, []*api.ContainerUpdate, error)
 	postCreateContainer func(*plugin, *api.PodSandbox, *api.Container) error
+	startContainer      func(*plugin, *api.PodSandbox, *api.Container) error
 	updateContainer     func(*plugin, *api.PodSandbox, *api.Container) ([]*api.ContainerUpdate, error)
 	stopContainer       func(*plugin, *api.PodSandbox, *api.Container) ([]*api.ContainerUpdate, error)
 }
@@ -69,6 +70,12 @@ func WithCreateHandler(
 func WithPostCreateHandler(fn func(*plugin, *api.PodSandbox, *api.Container) error) PluginOption {
 	return func(p *plugin) {
 		p.postCreateContainer = fn
+	}
+}
+
+func WithStartHandler(fn func(*plugin, *api.PodSandbox, *api.Container) error) PluginOption {
+	return func(p *plugin) {
+		p.startContainer = fn
 	}
 }
 
@@ -351,6 +358,12 @@ func (p *plugin) StartContainer(_ context.Context, pod *api.PodSandbox, ctr *api
 		return nil
 	}
 
+	var err error
+
+	if p.startContainer != nil {
+		err = p.startContainer(p, pod, ctr)
+	}
+
 	p.emitEvent(
 		&event{
 			kind: "StartContainer",
@@ -359,7 +372,7 @@ func (p *plugin) StartContainer(_ context.Context, pod *api.PodSandbox, ctr *api
 		},
 	)
 
-	return nil
+	return err
 }
 
 func (p *plugin) PostStartContainer(
