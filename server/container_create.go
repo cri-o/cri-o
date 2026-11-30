@@ -1716,6 +1716,14 @@ func (s *Server) resolveAndVerifyContainerImage(
 	someNameOfTheImage := imgResult.SomeNameOfThisImage
 	imageID := imgResult.ID
 
+	// Report the repository the user asked for when the image has names from
+	// several repositories. Reordering the result also persists that choice in
+	// the repo digests annotation, which is used on restore.
+	imgResult.RepoDigests = storage.PreferRequestedRepoDigest(
+		imgResult.RepoDigests,
+		ctr.Config().GetImage().GetUserSpecifiedImage(),
+	)
+
 	someRepoDigest := ""
 	if len(imgResult.RepoDigests) > 0 {
 		someRepoDigest = imgResult.RepoDigests[0]

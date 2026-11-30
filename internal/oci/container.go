@@ -156,10 +156,11 @@ type ContainerMonitorProcess struct {
 // at any future time.
 // someNameOftheImage, if set, is _some_ name of the image imageID; it may have NO RELATIONSHIP to the users’ requested image name.
 // imageID is nil for infra containers.
-// someRepoDigest, if set, is some repo@some digest of the image imageID; it
-// may have NO RELATIONSHIP to the users’ requested image name (and, which
-// should be fixed eventually, may be a repo@digest combination which has never
-// existed on a registry).
+// someRepoDigest, if set, is some repo@some digest of the image imageID;
+// CreateContainer prefers one from the users’ requested repository, but
+// otherwise it may have NO RELATIONSHIP to the users’ requested image name
+// (and, which should be fixed eventually, may be a repo@digest combination
+// which has never existed on a registry).
 func NewContainer(
 	id, name, bundlePath, logPath string,
 	labels, crioAnnotations, kubeAnnotations map[string]string,
