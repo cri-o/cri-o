@@ -13,8 +13,8 @@ use_conmonrs: "{{ USE_CONMONRS | default(False) | bool }}"
 evented_pleg_fg: "{{ EVENTED_PLEG | default(False) | bool }}"
 
 critest_mirror_repo: quay.io/crio
-cri_tools_git_version: v1.37.0
-conmon_git_version: v2.2.1
+cri_tools_git_version: "d5a467e073b79a60cefd3ba5adc0964ca458b420"
+conmon_git_version: "7dba35feadcbfb85ee10f956e5a378e4baade372"
 
 # For results.yml Paths use rsync 'source' conventions
 artifacts: "/tmp/artifacts" # Base-directory for collection
@@ -196,4 +196,4 @@ kata_skip_annotation_migration_tests:
   - 'test "v2 unified-cgroup annotation for specific container with slash separator should work"'
 
 runc_git_version: v1.5.3
-crun_git_version: "1.31"
+crun_git_version: "26f0fcffc79c05f3de122e11a3a6c0295cd8da30"
