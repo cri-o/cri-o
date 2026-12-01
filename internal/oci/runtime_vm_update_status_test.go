@@ -424,6 +424,16 @@ var _ = t.Describe("RuntimeVM StopContainer after restore", func() {
 		Expect(r.HasTask()).To(BeFalse())
 		Expect(r.StopContainer(context.Background(), c, 30)).To(Succeed())
 	})
+
+	It("should not panic when task is nil and container is running", func() {
+		c := newTestContainerWithBundle(GinkgoT().TempDir())
+		c.SetState(&oci.ContainerState{})
+		c.State().Status = oci.ContainerStateRunning
+
+		r := oci.NewRuntimeVM()
+		err := r.StopContainer(context.Background(), c, 30)
+		Expect(err).To(MatchError(ContainSubstring("shim not connected")))
+	})
 })
 
 var _ = t.Describe("RuntimeVM DeleteContainer after restore", func() {
