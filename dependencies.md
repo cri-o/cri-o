@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Tue, 01 Dec 2026 15:03:52 UTC for commit [48d5965][0]._
+_Generated on Tue, 01 Dec 2026 16:47:59 UTC for commit [161b514][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/48d5965f4cda385f6ae03032c60d8fab5f250615
+[0]: https://github.com/cri-o/cri-o/commit/161b51458c1141d269b66c1f96ca9cb4b8cdbf2f
 
 ## Outdated Dependencies
 
@@ -26,7 +26,7 @@ _Generated on Tue, 01 Dec 2026 15:03:52 UTC for commit [48d5965][0]._
 | capnproto.org/go/capnp/v3                                                   | v3.1.0-alpha.2                        |                                    | false  | true             |
 | cel.dev/expr                                                                | v0.25.3                               | v0.26.0                            | false  | true             |
 | chainguard.dev/go-grpc-kit                                                  | v0.17.17                              | v0.21.0                            | false  | true             |
-| chainguard.dev/sdk                                                          | v0.1.55                               | v0.4.15                            | false  | true             |
+| chainguard.dev/sdk                                                          | v0.1.55                               | v0.4.16                            | false  | true             |
 | cloud.google.com/go                                                         | v0.123.0                              |                                    | false  | true             |
 | cloud.google.com/go/accessapproval                                          | v1.8.8                                | v1.15.1                            | false  | true             |
 | cloud.google.com/go/accesscontextmanager                                    | v1.9.7                                | v1.17.1                            | false  | true             |
@@ -185,8 +185,8 @@ _Generated on Tue, 01 Dec 2026 15:03:52 UTC for commit [48d5965][0]._
 | github.com/asaskevich/govalidator                                           | v0.0.0-20230301143203-a9d515a09cc2    |                                    | false  | true             |
 | github.com/avast/retry-go/v4                                                | v4.7.0                                |                                    | false  | true             |
 | github.com/aws/aws-sdk-go-v2                                                | v1.41.7                               | v1.49.0                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/config                                         | v1.32.17                              | v1.33.24                           | false  | true             |
-| github.com/aws/aws-sdk-go-v2/credentials                                    | v1.19.16                              | v1.21.6                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/config                                         | v1.32.17                              | v1.33.25                           | false  | true             |
+| github.com/aws/aws-sdk-go-v2/credentials                                    | v1.19.16                              | v1.21.7                            | false  | true             |
 | github.com/aws/aws-sdk-go-v2/feature/ec2/imds                               | v1.18.23                              | v1.20.12                           | false  | true             |
 | github.com/aws/aws-sdk-go-v2/internal/configsources                         | v1.4.23                               | v1.5.15                            | false  | true             |
 | github.com/aws/aws-sdk-go-v2/internal/endpoints/v2                          | v2.7.23                               | v2.8.15                            | false  | true             |
@@ -197,7 +197,7 @@ _Generated on Tue, 01 Dec 2026 15:03:52 UTC for commit [48d5965][0]._
 | github.com/aws/aws-sdk-go-v2/service/signin                                 | v1.0.11                               | v1.14.3                            | false  | true             |
 | github.com/aws/aws-sdk-go-v2/service/sso                                    | v1.30.17                              | v1.39.8                            | false  | true             |
 | github.com/aws/aws-sdk-go-v2/service/ssooidc                                | v1.35.21                              | v1.44.8                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/service/sts                                    | v1.42.1                               | v1.53.3                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/service/sts                                    | v1.42.1                               | v1.54.0                            | false  | true             |
 | github.com/aws/smithy-go                                                    | v1.25.1                               | v1.28.12                           | false  | true             |
 | github.com/beorn7/perks                                                     | v1.0.1                                |                                    | false  | true             |
 | github.com/blang/semver                                                     | v3.5.1+incompatible                   |                                    | false  | true             |
