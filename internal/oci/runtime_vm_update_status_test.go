@@ -42,6 +42,8 @@ type fakeTaskService struct {
 	startErr       error
 	waitResp       *task.WaitResponse
 	waitErr        error
+	statsResp      *task.StatsResponse
+	statsErr       error
 }
 
 func (f *fakeTaskService) Start(
@@ -107,6 +109,13 @@ func (f *fakeTaskService) Shutdown(
 	}
 
 	return nil, f.shutdownErr
+}
+
+func (f *fakeTaskService) Stats(
+	_ context.Context,
+	_ *task.StatsRequest,
+) (*task.StatsResponse, error) {
+	return f.statsResp, f.statsErr
 }
 
 func newTestContainerWithBundle(bundlePath string) *oci.Container {

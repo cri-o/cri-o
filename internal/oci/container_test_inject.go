@@ -35,6 +35,16 @@ func (c *Container) SetStateAndSpoofPid(state *ContainerState) {
 	c.state = state
 }
 
+// LockOp takes the container's opLock, as a runtime state change does.
+func (c *Container) LockOp() {
+	c.opLock.Lock()
+}
+
+// UnlockOp releases the container's opLock.
+func (c *Container) UnlockOp() {
+	c.opLock.Unlock()
+}
+
 type RuntimeOCI struct {
 	*runtimeOCI
 }

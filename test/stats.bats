@@ -72,3 +72,24 @@ function teardown() {
 	# Check that the container is listed in the statsp response
 	jq -e '.stats[0].linux.containers[0].attributes.id == "'"$ctr_id"'"' <<< "$json"
 }
+
+@test "stats do not wait for a container stop" {
+	# Log SIGTERM instead of exiting, so the stop waits for its whole timeout and
+	# the log shows when it holds opLock: both runtimes take it before signaling.
+	jq '.command = ["/bin/sh", "-c", "trap \"echo got SIGTERM\" TERM; while :; do sleep 1; done"] | del(.args)' \
+		"$TESTDATA"/container_sleep.json > "$TESTDIR"/container.json
+	ctr_id=$(crictl run "$TESTDIR"/container.json "$TESTDATA"/sandbox_config.json)
+	log_path=$(crictl inspect "$ctr_id" | jq -r .status.logPath)
+
+	crictl stop --timeout 20 "$ctr_id" &
+	stop_pid=$!
+	retry 100 0.1 grep -q "got SIGTERM" "$log_path"
+
+	crictl stats
+	crictl statsp
+
+	# The stats calls returned while the stop was still running.
+	kill -0 "$stop_pid"
+
+	wait "$stop_pid"
+}
