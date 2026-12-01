@@ -28,6 +28,8 @@ function teardown() {
 	fi
 
 	# TODO: Remove the metrics test skip after https://github.com/cri-o/cri-o/pull/10420.
+	# Slow specs (e.g., listing more than 5000 containers) do not fit in the
+	# suite timeout, they are covered by the critest jobs on Prow.
 	critest \
 		--runtime-endpoint "unix://${CRIO_SOCKET}" \
 		--image-endpoint "unix://${CRIO_SOCKET}" \
@@ -35,6 +37,7 @@ function teardown() {
 		--parallel="$(nproc)" \
 		--ginkgo.randomize-all \
 		--ginkgo.skip 'runtime should support (returning metrics descriptors|listing pod sandbox metrics)' \
+		--ginkgo.label-filter '!Slow' \
 		--ginkgo.timeout 5m \
 		--ginkgo.trace \
 		--ginkgo.flake-attempts 3 \
