@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Tue, 01 Dec 2026 13:19:26 UTC for commit [f43cea1][0]._
+_Generated on Tue, 01 Dec 2026 15:03:52 UTC for commit [48d5965][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/f43cea14c8a8b068bda9a406d4c3f5322992eb09
+[0]: https://github.com/cri-o/cri-o/commit/48d5965f4cda385f6ae03032c60d8fab5f250615
 
 ## Outdated Dependencies
 
@@ -11,7 +11,7 @@ _Generated on Tue, 01 Dec 2026 13:19:26 UTC for commit [f43cea1][0]._
 | github.com/checkpoint-restore/checkpointctl            | v1.6.0                             | v1.7.0                             | true   | true             |
 | github.com/containerd/containerd/api                   | v1.10.0                            | v1.12.0                            | true   | true             |
 | github.com/containers/conmon                           | v2.0.20+incompatible               | v2.2.1+incompatible                | true   | true             |
-| github.com/kata-containers/kata-containers/src/runtime | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261201102321-f353adfb497b | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261201134741-1917d0c8369d | true   | true             |
 | github.com/moby/sys/user                               | v0.5.0                             | v0.5.1                             | true   | true             |
 | github.com/opencontainers/cgroups                      | v0.1.1                             | v0.1.2                             | true   | true             |
 | go.podman.io/common                                    | v0.68.1                            | v0.70.0                            | true   | true             |
@@ -26,7 +26,7 @@ _Generated on Tue, 01 Dec 2026 13:19:26 UTC for commit [f43cea1][0]._
 | capnproto.org/go/capnp/v3                                                   | v3.1.0-alpha.2                        |                                    | false  | true             |
 | cel.dev/expr                                                                | v0.25.3                               | v0.26.0                            | false  | true             |
 | chainguard.dev/go-grpc-kit                                                  | v0.17.17                              | v0.21.0                            | false  | true             |
-| chainguard.dev/sdk                                                          | v0.1.55                               | v0.4.14                            | false  | true             |
+| chainguard.dev/sdk                                                          | v0.1.55                               | v0.4.15                            | false  | true             |
 | cloud.google.com/go                                                         | v0.123.0                              |                                    | false  | true             |
 | cloud.google.com/go/accessapproval                                          | v1.8.8                                | v1.15.1                            | false  | true             |
 | cloud.google.com/go/accesscontextmanager                                    | v1.9.7                                | v1.17.1                            | false  | true             |
@@ -380,7 +380,7 @@ _Generated on Tue, 01 Dec 2026 13:19:26 UTC for commit [f43cea1][0]._
 | github.com/jpillora/backoff                                                 | v1.0.0                                | v1.1.0                             | false  | true             |
 | github.com/json-iterator/go                                                 | v1.1.12                               |                                    | true   | true             |
 | github.com/julienschmidt/httprouter                                         | v1.3.0                                |                                    | false  | true             |
-| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261201102321-f353adfb497b | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261201134741-1917d0c8369d | true   | true             |
 | github.com/kelseyhightower/envconfig                                        | v1.4.0                                |                                    | false  | true             |
 | github.com/keybase/go-keychain                                              | v0.0.1                                |                                    | false  | true             |
 | github.com/kisielk/errcheck                                                 | v1.5.0                                | v1.30.0                            | false  | true             |
@@ -601,8 +601,8 @@ _Generated on Tue, 01 Dec 2026 13:19:26 UTC for commit [f43cea1][0]._
 | goa.design/goa/v3                                                           | v3.26.0                               | v3.36.0                            | false  | true             |
 | golang.org/x/crypto                                                         | v0.59.0                               |                                    | false  | true             |
 | golang.org/x/crypto/openpgp                                                 | v0.1.0-deprecated                     |                                    | false  | true             |
-| golang.org/x/exp                                                            | v0.0.0-20261014143641-f0251eb4aa3e    | v0.0.0-20261128033645-f63ec7c7eed0 | false  | true             |
-| golang.org/x/exp/typeparams                                                 | v0.0.0-20231108232855-2478ac86f678    | v0.0.0-20261128033645-f63ec7c7eed0 | false  | true             |
+| golang.org/x/exp                                                            | v0.0.0-20261014143641-f0251eb4aa3e    | v0.0.0-20261201141121-3a02d0e5bd21 | false  | true             |
+| golang.org/x/exp/typeparams                                                 | v0.0.0-20231108232855-2478ac86f678    | v0.0.0-20261201141121-3a02d0e5bd21 | false  | true             |
 | golang.org/x/mod                                                            | v0.43.0                               |                                    | false  | true             |
 | golang.org/x/net                                                            | v0.63.0                               |                                    | true   | true             |
 | golang.org/x/oauth2                                                         | v0.37.0                               | v0.38.0                            | false  | true             |
