@@ -457,6 +457,18 @@ var _ = t.Describe("RuntimeVM kill", func() {
 		Expect(r.Kill(context.Background(), "ctr-id", "", syscall.SIGTERM)).To(HaveOccurred())
 	})
 
+	It("should return an error instead of panicking when the shim isn't connected", func() {
+		bundleDir := GinkgoT().TempDir()
+		c := newTestContainerWithBundle(bundleDir)
+		c.SetState(&oci.ContainerState{})
+
+		r := oci.NewRuntimeVM()
+		Expect(r.Kill(context.Background(), "ctr-id", "", syscall.SIGTERM)).To(HaveOccurred())
+
+		_, err := r.CgroupStats(context.Background(), c, "")
+		Expect(err).To(HaveOccurred())
+	})
+
 	It("should return nil when kill succeeds", func() {
 		r := oci.NewRuntimeVMWithTask(&fakeTaskService{killErr: nil})
 		Expect(r.Kill(context.Background(), "ctr-id", "", syscall.SIGTERM)).NotTo(HaveOccurred())

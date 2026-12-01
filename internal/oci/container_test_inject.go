@@ -80,12 +80,14 @@ func (r RuntimeVM) DeleteContainer(ctx context.Context, c *Container) error {
 }
 
 func (r RuntimeVM) HasTask() bool {
-	return r.task != nil
+	_, err := r.taskClient()
+
+	return err == nil
 }
 
 func NewRuntimeVMWithTask(t task.TaskService) RuntimeVM {
 	r := newTestRuntimeVM(nil)
-	r.task = t
+	r.task.Store(t)
 
 	return r
 }
@@ -111,7 +113,7 @@ func (r RuntimeVM) CleanupAfterDeadShim(ctx context.Context, c *Container) error
 
 // SetTask sets the task service of the runtime.
 func (r RuntimeVM) SetTask(t task.TaskService) {
-	r.task = t
+	r.task.Store(t)
 }
 
 // SetClient sets the ttrpc client of the runtime.
