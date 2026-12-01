@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Tue, 01 Dec 2026 16:47:59 UTC for commit [161b514][0]._
+_Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/161b51458c1141d269b66c1f96ca9cb4b8cdbf2f
+[0]: https://github.com/cri-o/cri-o/commit/5a583f3225ef0b1bc3145f6d0e56c850f3afef99
 
 ## Outdated Dependencies
 
@@ -26,7 +26,7 @@ _Generated on Tue, 01 Dec 2026 16:47:59 UTC for commit [161b514][0]._
 | capnproto.org/go/capnp/v3                                                   | v3.1.0-alpha.2                        |                                    | false  | true             |
 | cel.dev/expr                                                                | v0.25.3                               | v0.26.0                            | false  | true             |
 | chainguard.dev/go-grpc-kit                                                  | v0.17.17                              | v0.21.0                            | false  | true             |
-| chainguard.dev/sdk                                                          | v0.1.55                               | v0.4.16                            | false  | true             |
+| chainguard.dev/sdk                                                          | v0.1.55                               | v0.4.17                            | false  | true             |
 | cloud.google.com/go                                                         | v0.123.0                              |                                    | false  | true             |
 | cloud.google.com/go/accessapproval                                          | v1.8.8                                | v1.15.1                            | false  | true             |
 | cloud.google.com/go/accesscontextmanager                                    | v1.9.7                                | v1.17.1                            | false  | true             |
@@ -601,8 +601,8 @@ _Generated on Tue, 01 Dec 2026 16:47:59 UTC for commit [161b514][0]._
 | goa.design/goa/v3                                                           | v3.26.0                               | v3.36.0                            | false  | true             |
 | golang.org/x/crypto                                                         | v0.59.0                               |                                    | false  | true             |
 | golang.org/x/crypto/openpgp                                                 | v0.1.0-deprecated                     |                                    | false  | true             |
-| golang.org/x/exp                                                            | v0.0.0-20261014143641-f0251eb4aa3e    | v0.0.0-20261201141121-3a02d0e5bd21 | false  | true             |
-| golang.org/x/exp/typeparams                                                 | v0.0.0-20231108232855-2478ac86f678    | v0.0.0-20261201141121-3a02d0e5bd21 | false  | true             |
+| golang.org/x/exp                                                            | v0.0.0-20261014143641-f0251eb4aa3e    | v0.0.0-20261201173642-769317750722 | false  | true             |
+| golang.org/x/exp/typeparams                                                 | v0.0.0-20231108232855-2478ac86f678    | v0.0.0-20261201173642-769317750722 | false  | true             |
 | golang.org/x/mod                                                            | v0.43.0                               |                                    | false  | true             |
 | golang.org/x/net                                                            | v0.63.0                               |                                    | true   | true             |
 | golang.org/x/oauth2                                                         | v0.37.0                               | v0.38.0                            | false  | true             |
