@@ -1439,9 +1439,6 @@ func (r *runtimeOCI) CgroupStats(
 	_, span := log.StartSpan(ctx)
 	defer span.End()
 
-	c.opLock.RLock()
-	defer c.opLock.RUnlock()
-
 	return r.config.CgroupManager().ContainerCgroupStats(cgroup, c.ID())
 }
 
@@ -1453,9 +1450,6 @@ func (r *runtimeOCI) DiskStats(
 ) (*stats.DiskStats, error) {
 	_, span := log.StartSpan(ctx)
 	defer span.End()
-
-	c.opLock.RLock()
-	defer c.opLock.RUnlock()
 
 	// Get disk usage from the container's mount point
 	mountPoint := c.MountPoint()
