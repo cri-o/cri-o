@@ -840,7 +840,8 @@ func (r *runtimeVM) StopContainer(ctx context.Context, c *Container, timeout int
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
 
-	stopCh := make(chan error)
+	// Buffered so the waiter can exit if we return early (e.g. kill fails).
+	stopCh := make(chan error, 1)
 
 	go func() {
 		// errdefs.ErrNotFound actually comes from a closed connection, which is expected
