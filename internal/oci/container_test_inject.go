@@ -75,17 +75,19 @@ func (r RuntimeVM) DeleteContainer(ctx context.Context, c *Container) error {
 }
 
 func (r RuntimeVM) HasTask() bool {
-	return r.task != nil
+	_, err := r.taskClient()
+
+	return err == nil
 }
 
 func NewRuntimeVMWithTask(t task.TaskService) RuntimeVM {
-	return RuntimeVM{
-		runtimeVM: &runtimeVM{
-			task: t,
-			ctx:  context.Background(),
-			ctrs: make(map[string]containerInfo),
-		},
+	r := &runtimeVM{
+		ctx:  context.Background(),
+		ctrs: make(map[string]containerInfo),
 	}
+	r.task.Store(t)
+
+	return RuntimeVM{runtimeVM: r}
 }
 
 func (r RuntimeVM) Kill(ctx context.Context, ctrID, execID string, signal syscall.Signal) error {

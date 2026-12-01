@@ -27,11 +27,12 @@ func (r *runtimeVM) CgroupStats(
 	log.Debugf(ctx, "RuntimeVM.CgroupStats() start")
 	defer log.Debugf(ctx, "RuntimeVM.CgroupStats() end")
 
-	// Lock the container with a shared lock
-	c.opLock.RLock()
-	defer c.opLock.RUnlock()
+	taskClient, err := r.taskClient()
+	if err != nil {
+		return nil, err
+	}
 
-	resp, err := r.task.Stats(r.ctx, &task.StatsRequest{
+	resp, err := taskClient.Stats(r.ctx, &task.StatsRequest{
 		ID: c.ID(),
 	})
 	if err != nil {
