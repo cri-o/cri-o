@@ -397,6 +397,43 @@ var _ = t.Describe("UpdateContainerStatus", func() {
 	})
 })
 
+var _ = t.Describe("RuntimeOCI stats", func() {
+	It("should not wait for a runtime state change", func() {
+		cfg, err := libconfig.DefaultConfig()
+		Expect(err).ToNot(HaveOccurred())
+
+		cfg.ContainerAttachSocketDir = t.MustTempDir("attach-socket-stats")
+		r, err := oci.New(cfg)
+		Expect(err).ToNot(HaveOccurred())
+
+		runtime := oci.NewRuntimeOCI(r, &libconfig.RuntimeHandler{})
+
+		sut := getTestContainer()
+		sut.SetMountPoint(t.MustTempDir("rootfs"))
+
+		// Held for the whole test, as StopContainer holds it during a stop.
+		sut.LockOp()
+		defer sut.UnlockOp()
+
+		cgroupErr := make(chan error, 1)
+		diskErr := make(chan error, 1)
+
+		go func() {
+			_, err := runtime.CgroupStats(context.Background(), sut, "")
+			cgroupErr <- err
+		}()
+
+		go func() {
+			_, err := runtime.DiskStats(context.Background(), sut, "")
+			diskErr <- err
+		}()
+
+		// The test container has no cgroup, so only check that the reads return.
+		Eventually(cgroupErr).WithTimeout(5 * time.Second).Should(Receive())
+		Eventually(diskErr).WithTimeout(5 * time.Second).Should(Receive())
+	})
+})
+
 func containerIgnoreSignalCmdrunnerMock(
 	sleepProcess *exec.Cmd,
 	runner *runnerMock.MockCommandRunner,

@@ -29,6 +29,8 @@ type fakeTaskService struct {
 	stateResp *task.StateResponse
 	stateErr  error
 	stateCtx  context.Context
+	statsResp *task.StatsResponse
+	statsErr  error
 }
 
 func (f *fakeTaskService) Kill(ctx context.Context, _ *task.KillRequest) (*emptypb.Empty, error) {
@@ -47,6 +49,13 @@ func (f *fakeTaskService) State(
 	}
 
 	return f.stateResp, nil
+}
+
+func (f *fakeTaskService) Stats(
+	_ context.Context,
+	_ *task.StatsRequest,
+) (*task.StatsResponse, error) {
+	return f.statsResp, f.statsErr
 }
 
 func newTestContainerWithBundle(bundlePath string) *oci.Container {
