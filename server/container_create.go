@@ -2158,9 +2158,11 @@ func (s *Server) setupCgroupNamespace(
 	specgen *generate.Generator,
 	cgroup2RW, usernsEnabled bool,
 ) error {
+	cgroupV2 := node.CgroupIsV2()
+
 	// On cgroup v2, the cgroup filesystem is mounted writable when requested
 	// via annotation, or for systemd containers (see setupSystemdMounts).
-	cgroupWritable := cgroup2RW || (node.CgroupIsV2() && ctr.WillRunSystemd())
+	cgroupWritable := cgroup2RW || (cgroupV2 && ctr.WillRunSystemd())
 
 	securityContext := ctr.Config().GetLinux().GetSecurityContext()
 	nsOpts := securityContext.GetNamespaceOptions()
@@ -2170,7 +2172,7 @@ func (s *Server) setupCgroupNamespace(
 	userns := usernsEnabled ||
 		(nsOpts.GetUsernsOptions() != nil && nsOpts.GetUsernsOptions().GetMode() == types.NamespaceMode_POD)
 
-	mode, err := resolveCgroupnsMode(cgroupnsOpts, ctr.Privileged(), node.CgroupIsV2(), userns)
+	mode, err := resolveCgroupnsMode(cgroupnsOpts, ctr.Privileged(), cgroupV2, userns)
 	if err != nil {
 		return err
 	}
