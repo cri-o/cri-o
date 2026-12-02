@@ -126,6 +126,14 @@ func (r RuntimeVM) AddContainer(ctrID string) {
 	r.Unlock()
 }
 
+// DeleteContainerForce runs the forced cleanup path of a container deletion.
+func (r RuntimeVM) DeleteContainerForce(ctx context.Context, c *Container) error {
+	c.opLock.Lock()
+	defer c.opLock.Unlock()
+
+	return r.deleteContainer(ctx, c, true)
+}
+
 // IsDeleting reports whether the runtime is deleting the container.
 func (r RuntimeVM) IsDeleting() bool {
 	return r.isDeleting()
@@ -134,4 +142,9 @@ func (r RuntimeVM) IsDeleting() bool {
 // MarkShimDead records that the container's shim was observed gone.
 func (r RuntimeVM) MarkShimDead() {
 	r.markShimDead()
+}
+
+// CloseForDeletion closes the client as a deletion does.
+func (r RuntimeVM) CloseForDeletion() {
+	r.closeForDeletion()
 }

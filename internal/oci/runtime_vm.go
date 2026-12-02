@@ -35,6 +35,8 @@ import (
 	rspec "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/sirupsen/logrus"
 	"golang.org/x/sys/unix"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 	anypb "google.golang.org/protobuf/types/known/anypb"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
@@ -93,11 +95,53 @@ const (
 
 	// vmLivenessTimeout bounds the shim liveness check before an exec.
 	vmLivenessTimeout = 10 * time.Second
+
+	// shimRPCTimeout bounds shim RPCs issued for a request, so that a shim
+	// which is connected but does not answer cannot hold the request open.
+	shimRPCTimeout = 30 * time.Second
 )
 
-// errShimClosed reports that the connection to the runtime shim is closed,
-// which means the shim is gone.
+// errShimClosed reports that the connection to the runtime shim was closed.
+// This can be deliberate (a deletion) or evidence that the shim is gone, so
+// callers must check for a deletion before treating it as a dead shim.
 var errShimClosed = errors.New("runtime shim connection closed")
+
+// shimRPCError converts an error returned by a shim RPC. Cancellation and
+// deadline errors keep their identity, which errdefs.FromGRPC would lose by
+// mapping them to ErrUnknown: a timeout must not look like an unknown failure,
+// and callers have to be able to tell it apart from a dead shim.
+func shimRPCError(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	// ttrpc returns the call context's error unchanged when it expires.
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+
+	// Errors coming back from the shim itself are gRPC statuses.
+	switch grpcstatus.Code(err) {
+	case codes.Canceled:
+		return fmt.Errorf("%s: %w", grpcstatus.Convert(err).Message(), context.Canceled)
+	case codes.DeadlineExceeded:
+		return fmt.Errorf("%s: %w", grpcstatus.Convert(err).Message(), context.DeadlineExceeded)
+	}
+
+	return errdefs.FromGRPC(err)
+}
+
+// shimRPCContext bounds a shim RPC with a timeout. The namespace is kept,
+// because the runtime's own context carries it.
+func shimRPCContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(namespaces.WithNamespace(ctx, namespaces.Default), shimRPCTimeout)
+}
+
+// shimCleanupContext bounds a shim operation which has to survive a failed
+// request, so it is a shimRPCContext detached from the caller's cancellation.
+func shimCleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return shimRPCContext(context.WithoutCancel(ctx))
+}
 
 // newRuntimeVM creates a new runtimeVM instance.
 func newRuntimeVM(handler *config.RuntimeHandler, exitsPath string) RuntimeImpl {
@@ -307,7 +351,9 @@ func (r *runtimeVM) CreateContainer(
 			return fmt.Errorf("CreateContainer failed: %w", err)
 		}
 	case <-taskCtx.Done():
-		if err := r.remove(c.ID(), ""); err != nil {
+		// The cleanup has to survive the request which just timed out.
+		cleanupCtx, cleanupCancel := shimCleanupContext(ctx)
+		if err := r.remove(cleanupCtx, c.ID(), ""); err != nil {
 			log.Warnf(
 				ctx,
 				"Failed to cleanup container %s after timeout (%v): %v",
@@ -316,6 +362,8 @@ func (r *runtimeVM) CreateContainer(
 				err,
 			)
 		}
+
+		cleanupCancel()
 
 		return fmt.Errorf("Container creation timeout (%v)", timeout)
 	}
@@ -477,12 +525,16 @@ func (r *runtimeVM) StartContainer(ctx context.Context, c *Container) error {
 		if shimGone {
 			// Release what the dead shim left behind. Nothing retries it from
 			// here, so a failure is only logged.
-			r.cleanupDeadShim(ctx, c)
+			if err := r.cleanupAfterDeadShim(ctx, c); err != nil {
+				log.Warnf(ctx, "Clean up after dead shim for container %s: %v", c.ID(), err)
+			}
 
 			return
 		}
 
-		if err1 := r.updateContainerStatus(ctx, c); err1 != nil {
+		// The start request is over once the container runs, so its context must
+		// not bound the status refresh which follows the exit.
+		if err1 := r.updateContainerStatus(context.WithoutCancel(ctx), c); err1 != nil {
 			log.Warnf(ctx, "Error updating container status %v", err1)
 		}
 	}()
@@ -704,9 +756,13 @@ func (r *runtimeVM) execContainerCommon(
 
 	defer func() {
 		if retErr != nil {
-			if err := r.remove(c.ID(), execID); err != nil {
+			// The cleanup has to survive the failed request.
+			cleanupCtx, cleanupCancel := shimCleanupContext(ctx)
+			if err := r.remove(cleanupCtx, c.ID(), execID); err != nil {
 				log.Debugf(ctx, "Unable to remove container %s: %v", c.ID(), err)
 			}
+
+			cleanupCancel()
 		}
 	}()
 
@@ -781,10 +837,13 @@ func (r *runtimeVM) execContainerCommon(
 	}
 
 	if err == nil {
-		// Delete the process
-		if err := r.remove(c.ID(), execID); err != nil {
+		// Delete the process. The cleanup has to survive a canceled request.
+		cleanupCtx, cleanupCancel := shimCleanupContext(ctx)
+		if err := r.remove(cleanupCtx, c.ID(), execID); err != nil {
 			log.Debugf(ctx, "Unable to remove container %s: %v", c.ID(), err)
 		}
+
+		cleanupCancel()
 	}
 
 	return exitCode, err
@@ -975,7 +1034,9 @@ func (r *runtimeVM) deleteContainer(ctx context.Context, c *Container, force boo
 			// If the shim was already observed dead, nothing else will release
 			// what it left behind.
 			if r.isShimDead() {
-				r.cleanupDeadShim(ctx, c)
+				if err := r.cleanupAfterDeadShim(ctx, c); err != nil {
+					log.Warnf(ctx, "Clean up after dead shim for container %s: %v", c.ID(), err)
+				}
 			}
 
 			return nil
@@ -996,13 +1057,33 @@ func (r *runtimeVM) deleteContainer(ctx context.Context, c *Container, force boo
 
 	// There is nothing to delete through a dead shim.
 	if !shimDead && r.task != nil {
-		if err := r.remove(c.ID(), ""); err != nil && !force {
-			return err
+		// An ordinary deletion follows the request's cancellation, while a forced
+		// cleanup has to survive it. Both are bounded, so that a shim which is
+		// connected but does not answer cannot hold the deletion open.
+		newShimContext := shimRPCContext
+		if force {
+			newShimContext = shimCleanupContext
 		}
 
-		_, err := r.task.Shutdown(r.ctx, &task.ShutdownRequest{ID: c.ID()})
-		if err != nil && !errors.Is(err, ttrpc.ErrClosed) && !force {
-			return err
+		shimCtx, shimCancel := newShimContext(ctx)
+		removeErr := r.remove(shimCtx, c.ID(), "")
+
+		shimCancel()
+
+		if removeErr != nil && !force {
+			return removeErr
+		}
+
+		// A forced cleanup must still ask the shim to exit when Delete failed,
+		// for example because the task was never created. Use a fresh context, so
+		// a timeout on Delete does not leave the shutdown with an expired one.
+		shutdownCtx, shutdownCancel := newShimContext(ctx)
+		_, shutdownErr := r.task.Shutdown(shutdownCtx, &task.ShutdownRequest{ID: c.ID()})
+
+		shutdownCancel()
+
+		if shutdownErr != nil && !errors.Is(shutdownErr, ttrpc.ErrClosed) && !force {
+			return shimRPCError(shutdownErr)
 		}
 	}
 
@@ -1015,20 +1096,15 @@ func (r *runtimeVM) deleteContainer(ctx context.Context, c *Container, force boo
 
 	if shimDead {
 		// Release what the dead shim left behind. The wait or the status update
-		// may have tried already, so this is a retry.
-		r.cleanupDeadShim(ctx, c)
+		// may have tried already, so this is a retry. The removal must not fail
+		// because of it: the command fails when the shim cleaned up before it
+		// died, and a container which cannot be removed would stay forever.
+		if err := r.cleanupAfterDeadShim(ctx, c); err != nil {
+			log.Warnf(ctx, "Clean up after dead shim for container %s: %v", c.ID(), err)
+		}
 	}
 
 	return nil
-}
-
-// cleanupDeadShim runs the shim's delete command and logs a failure. The
-// removal must not fail because of it: the command fails when the shim cleaned
-// up before it died, and a container which cannot be removed would stay forever.
-func (r *runtimeVM) cleanupDeadShim(ctx context.Context, c *Container) {
-	if err := r.cleanupAfterDeadShim(ctx, c); err != nil {
-		log.Warnf(ctx, "Clean up after dead shim for container %s: %v", c.ID(), err)
-	}
 }
 
 // closeForDeletion records that the connection is closed on purpose, then
@@ -1054,10 +1130,26 @@ func (r *runtimeVM) isDeleting() bool {
 	return r.deleting
 }
 
-// markStoppedByDeadShim records the exit of a container whose shim died, so
-// that deleting it releases what the shim left behind.
+// markStoppedByDeadShim records the exit of a container whose shim died and
+// reports the shim as dead, so that deleting the container releases what the
+// shim left behind.
 func (r *runtimeVM) markStoppedByDeadShim(c *Container) {
-	markContainerStopped(c)
+	// A finish time is only meaningful for a stopped container, so replace a
+	// stale one when the container was still running (for example the Unix epoch
+	// cached from a running task response).
+	if c.state.Status != ContainerStateStopped || c.state.Finished.IsZero() {
+		c.state.Finished = time.Now()
+	}
+
+	// Only fall back to 255 when no exit code is known, so that the one reported
+	// by the wait or by the task state is kept.
+	if c.state.ExitCode == nil {
+		exitCode := int32(255)
+		c.state.ExitCode = &exitCode
+	}
+
+	c.state.Status = ContainerStateStopped
+
 	r.markShimDead()
 }
 
@@ -1076,9 +1168,6 @@ func (r *runtimeVM) isShimDead() bool {
 
 	return r.shimDead
 }
-
-// shimDeleteTimeout bounds the shim binary's delete command.
-const shimDeleteTimeout = 30 * time.Second
 
 // shimArgs returns the arguments of a shim binary command.
 // client.Command prepends the namespace, address and publish binary.
@@ -1109,7 +1198,10 @@ func (r *runtimeVM) newShimCommand(
 
 // cleanupAfterDeadShim runs the shim binary's delete command to release what a
 // dead shim left behind. Concurrent callers share the same attempt, and a
-// failed attempt is retried by the next caller.
+// failed attempt is retried by the next caller. A waiter keeps waiting even
+// when its own context ends: the attempt is bounded by shimRPCTimeout, and
+// letting a caller proceed before the cleanup finished would remove the bundle
+// the command runs from.
 func (r *runtimeVM) cleanupAfterDeadShim(ctx context.Context, c *Container) error {
 	r.Lock()
 	if r.shimCleanup != nil {
@@ -1170,10 +1262,7 @@ func (r *runtimeVM) runShimDelete(ctx context.Context, c *Container) error {
 	}
 
 	// Detach from the caller's cancellation: the command may outlive the request.
-	ctx, cancel := context.WithTimeout(
-		namespaces.WithNamespace(context.WithoutCancel(ctx), namespaces.Default),
-		shimDeleteTimeout,
-	)
+	ctx, cancel := shimCleanupContext(ctx)
 	defer cancel()
 
 	cmd, err := r.newShimCommand(ctx, c, shimArgs(
@@ -1186,10 +1275,16 @@ func (r *runtimeVM) runShimDelete(ctx context.Context, c *Container) error {
 
 	// The context only kills the command: a descendant which inherited stderr
 	// can still keep CombinedOutput waiting for EOF. Bound that wait as well.
-	cmd.WaitDelay = shimDeleteTimeout
+	cmd.WaitDelay = shimRPCTimeout
 
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		// Keep the context error when the command was killed by the timeout:
+		// wrapping only the exit status would hide that it timed out.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("%w: %s", ctxErr, strings.TrimSpace(string(out)))
+		}
+
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
 
@@ -1208,24 +1303,6 @@ func (r *runtimeVM) UpdateContainerStatus(ctx context.Context, c *Container) err
 	defer c.opLock.Unlock()
 
 	return r.updateContainerStatus(ctx, c)
-}
-
-func markContainerStopped(c *Container) {
-	// A finish time is only meaningful for a stopped container, so replace a
-	// stale one when the container was still running (for example the Unix epoch
-	// cached from a running task response).
-	if c.state.Status != ContainerStateStopped || c.state.Finished.IsZero() {
-		c.state.Finished = time.Now()
-	}
-
-	// Only fall back to 255 when no exit code is known, so that the one reported
-	// by the wait or by the task state is kept.
-	if c.state.ExitCode == nil {
-		exitCode := int32(255)
-		c.state.ExitCode = &exitCode
-	}
-
-	c.state.Status = ContainerStateStopped
 }
 
 // containerStateFromTaskStatus maps the status the shim reports to the state
@@ -1253,9 +1330,22 @@ func (r *runtimeVM) updateContainerStatus(ctx context.Context, c *Container) err
 	log.Debugf(ctx, "RuntimeVM.updateContainerStatus() start")
 	defer log.Debugf(ctx, "RuntimeVM.updateContainerStatus() end")
 
+	// A deletion closes the connection on purpose. Reconnecting here would talk
+	// to a shim for a container which is going away, and the closed connection
+	// is not evidence that the shim died.
+	if r.isDeleting() {
+		log.Debugf(ctx, "Skipping status update for container %s: deletion in progress", c.ID())
+
+		return nil
+	}
+
 	// This can happen on restore. We need to read shim address from the bundle path.
 	// And then connect to the existing gRPC server with this address.
-	if r.task == nil || r.client == nil {
+	r.Lock()
+	needsClient := r.task == nil || r.client == nil
+	r.Unlock()
+
+	if needsClient {
 		addressPath := filepath.Join(c.BundlePath(), "address")
 
 		data, err := os.ReadFile(addressPath)
@@ -1296,16 +1386,38 @@ func (r *runtimeVM) updateContainerStatus(ctx context.Context, c *Container) err
 
 		options := ttrpc.WithOnClose(func() { conn.Close() })
 		cl := ttrpc.NewClient(conn, options)
-		r.client = cl
-		r.task = task.NewTaskClient(cl)
+
+		// The deletion can start while the connection is being established.
+		r.Lock()
+
+		deleting := r.deleting
+		if !deleting {
+			r.client = cl
+			r.task = task.NewTaskClient(cl)
+		}
+		r.Unlock()
+
+		if deleting {
+			_ = cl.Close()
+
+			return nil
+		}
 	}
 
-	response, err := r.task.State(r.ctx, &task.StateRequest{
+	stateCtx, stateCancel := shimRPCContext(ctx)
+	defer stateCancel()
+
+	response, err := r.task.State(stateCtx, &task.StateRequest{
 		ID: c.ID(),
 	})
 	if err != nil {
 		if !errors.Is(err, ttrpc.ErrClosed) {
-			return errdefs.FromGRPC(err)
+			return shimRPCError(err)
+		}
+
+		if r.isDeleting() {
+			// The deletion closed the connection, not the shim dying.
+			return nil
 		}
 
 		// The shim is gone, so the container cannot be running anymore.
@@ -1328,7 +1440,7 @@ func (r *runtimeVM) updateContainerStatus(ctx context.Context, c *Container) err
 	c.state.Status = status
 
 	// A running task reports a zero exit status and no exit time, which must not
-	// be cached: if the shim then dies, markContainerStopped would report them
+	// be cached: if the shim then dies, markStoppedByDeadShim would report them
 	// as the container's own result instead of 255 and the time of detection.
 	exitCode := int32(response.GetExitStatus())
 	if response.GetStatus() == tasktypes.Status_STOPPED {
@@ -1623,10 +1735,13 @@ func (r *runtimeVM) wait(ctrID, execID string) (int32, error) {
 	})
 	if err != nil {
 		if !errors.Is(err, ttrpc.ErrClosed) {
-			return -1, errdefs.FromGRPC(err)
+			return -1, shimRPCError(err)
 		}
 
-		return -1, errShimClosed
+		// Keep both the sentinel and the original cause. A closed connection can
+		// also come from a deliberate deletion, so it does not by itself prove
+		// that the shim is gone.
+		return -1, fmt.Errorf("%w: %w", errShimClosed, err)
 	}
 
 	return int32(resp.GetExitStatus()), nil
@@ -1644,18 +1759,27 @@ func (r *runtimeVM) kill(ctx context.Context, ctrID, execID string, signal sysca
 			return nil
 		}
 
-		return errdefs.FromGRPC(err)
+		return shimRPCError(err)
 	}
 
 	return nil
 }
 
-func (r *runtimeVM) remove(ctrID, execID string) error {
-	if _, err := r.task.Delete(r.ctx, &task.DeleteRequest{
+func (r *runtimeVM) remove(ctx context.Context, ctrID, execID string) error {
+	if _, err := r.task.Delete(ctx, &task.DeleteRequest{
 		ID:     ctrID,
 		ExecID: execID,
 	}); err != nil && !errors.Is(err, ttrpc.ErrClosed) {
-		return errdefs.FromGRPC(err)
+		err = shimRPCError(err)
+
+		// Deleting an already removed task is not an error: the task can be gone
+		// because it was never created or because a previous cleanup removed it.
+		// The OCI runtime treats a missing container on delete the same way.
+		if errdefs.IsNotFound(err) {
+			return nil
+		}
+
+		return err
 	}
 
 	return nil

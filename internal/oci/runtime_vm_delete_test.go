@@ -2,6 +2,7 @@ package oci_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	"github.com/containerd/ttrpc"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/cri-o/cri-o/internal/oci"
 	crioconfig "github.com/cri-o/cri-o/pkg/config"
@@ -74,9 +77,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 	It("should not run the shim delete for a stopped container without runtime state", func() {
 		// A restored container may still have a running shim, and deleting
 		// through it can block, so the removal must not spawn a shim delete.
-		bundleDir := GinkgoT().TempDir()
-		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{
+		c := newTestContainerWithState(&oci.ContainerState{
 			Status:   oci.ContainerStateStopped,
 			Finished: time.Now(),
 		})
@@ -95,9 +96,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		// A failed reconnection while restoring marks the container stopped and
 		// the shim dead. No wait goroutine watches a restored container, so the
 		// removal is the last chance to release what the dead shim left behind.
-		bundleDir := GinkgoT().TempDir()
-		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{
+		c := newTestContainerWithState(&oci.ContainerState{
 			Status:   oci.ContainerStateStopped,
 			Finished: time.Now(),
 		})
@@ -139,9 +138,9 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		// A connection which closes while shutting down is expected, for example
 		// when the sandbox the shim served is already stopped. The shim cleaned up
 		// after itself, so its delete command would fail and must not run.
-		bundleDir := GinkgoT().TempDir()
-		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{Status: oci.ContainerStateRunning})
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateRunning,
+		})
 
 		dir := GinkgoT().TempDir()
 		argsFile := filepath.Join(dir, "args")
@@ -156,9 +155,9 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 	})
 
 	It("should clean up when the shim was observed dead", func() {
-		bundleDir := GinkgoT().TempDir()
-		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{Status: oci.ContainerStateRunning})
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateRunning,
+		})
 
 		dir := GinkgoT().TempDir()
 		argsFile := filepath.Join(dir, "args")
@@ -174,9 +173,9 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 	})
 
 	It("should return the shutdown error and skip cleanup for other errors", func() {
-		bundleDir := GinkgoT().TempDir()
-		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{Status: oci.ContainerStateRunning})
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateRunning,
+		})
 
 		dir := GinkgoT().TempDir()
 		argsFile := filepath.Join(dir, "args")
@@ -191,27 +190,30 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 	})
 
 	It("should not mark the container as deleting when the deletion fails", func() {
-		bundleDir := GinkgoT().TempDir()
-		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{Status: oci.ContainerStateRunning})
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateRunning,
+		})
 
 		dir := GinkgoT().TempDir()
 		argsFile := filepath.Join(dir, "args")
 
+		svc := &fakeTaskService{deleteErr: context.DeadlineExceeded}
+
 		r := runtimeWithTaskService(
 			&crioconfig.RuntimeHandler{RuntimePath: writeFakeShim(dir, argsFile)},
-			c.ID(), &fakeTaskService{deleteErr: context.DeadlineExceeded},
+			c.ID(), svc,
 		)
 
 		Expect(r.DeleteContainer(context.Background(), c)).To(HaveOccurred())
 		// Otherwise a shim dying later is mistaken for the deletion itself and
 		// its cleanup is skipped.
 		Expect(r.IsDeleting()).To(BeFalse())
+		// An ordinary deletion stops at the failure, unlike a forced cleanup.
+		Expect(svc.shutdownCalls).To(BeZero())
 	})
 
 	It("should retry a failed shim delete on the next attempt", func() {
-		c := newTestContainerWithBundle(GinkgoT().TempDir())
-		c.SetState(&oci.ContainerState{
+		c := newTestContainerWithState(&oci.ContainerState{
 			Status:   oci.ContainerStateStopped,
 			Finished: time.Now(),
 		})
@@ -237,9 +239,9 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 	})
 
 	It("should remove the container even when the shim delete fails", func() {
-		bundleDir := GinkgoT().TempDir()
-		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{Status: oci.ContainerStateRunning})
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateRunning,
+		})
 
 		dir := GinkgoT().TempDir()
 		argsFile := filepath.Join(dir, "args")
@@ -302,10 +304,125 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		Expect(argsFile).NotTo(BeAnExistingFile())
 	})
 
+	It("should bound the shim delete by the request context", func() {
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateRunning,
+		})
+
+		r := runtimeWithTaskService(
+			&crioconfig.RuntimeHandler{},
+			c.ID(), &fakeTaskService{deleteBlock: true},
+		)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+
+		// A shim which stays connected but does not answer must not hold the
+		// deletion open beyond the request.
+		err := r.DeleteContainer(ctx, c)
+		Expect(err).To(HaveOccurred())
+		Expect(errors.Is(err, context.DeadlineExceeded)).To(BeTrue())
+	})
+
+	It("should shut the shim down when a forced cleanup cannot delete the task", func() {
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateRunning,
+		})
+
+		svc := &fakeTaskService{deleteErr: context.DeadlineExceeded}
+		r := runtimeWithTaskService(&crioconfig.RuntimeHandler{}, c.ID(), svc)
+
+		// Delete failed, for example because the task was never created. The
+		// shim still has to be told to exit, with a context which did not inherit
+		// the expired deadline.
+		Expect(r.DeleteContainerForce(context.Background(), c)).To(Succeed())
+		Expect(svc.shutdownCalls).To(Equal(1))
+		Expect(svc.shutdownCtxErr).ToNot(HaveOccurred())
+	})
+
+	It("should treat a missing task as already removed", func() {
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateRunning,
+		})
+
+		svc := &fakeTaskService{
+			deleteErr: status.Error(codes.NotFound, "container not found"),
+		}
+		r := runtimeWithTaskService(&crioconfig.RuntimeHandler{}, c.ID(), svc)
+
+		// Delete is idempotent, like the OCI runtime: a retry after a removal
+		// must not fail the container deletion.
+		Expect(r.DeleteContainer(context.Background(), c)).To(Succeed())
+		Expect(svc.shutdownCalls).To(Equal(1))
+	})
+
+	It("should bound the shim shutdown by the request context", func() {
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateRunning,
+		})
+
+		r := runtimeWithTaskService(
+			&crioconfig.RuntimeHandler{},
+			c.ID(), &fakeTaskService{shutdownBlock: true},
+		)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+
+		err := r.DeleteContainer(ctx, c)
+		Expect(err).To(HaveOccurred())
+		Expect(errors.Is(err, context.DeadlineExceeded)).To(BeTrue())
+	})
+
+	It("should share one shim delete for overlapping callers and retry after a failure", func() {
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status:   oci.ContainerStateStopped,
+			Finished: time.Now(),
+		})
+
+		dir := GinkgoT().TempDir()
+		argsFile := filepath.Join(dir, "args")
+		countFile := filepath.Join(dir, "count")
+		marker := filepath.Join(dir, "attempted")
+
+		// The first attempt fails after the second caller started waiting; the
+		// next attempt finds the marker and succeeds.
+		r := oci.NewRuntimeVMWithHandler(&crioconfig.RuntimeHandler{
+			RuntimePath: writeFakeShim(dir, argsFile,
+				"echo x >> "+shQuote(countFile),
+				"sleep 0.2",
+				"if [ ! -f "+shQuote(marker)+" ]; then",
+				"\ttouch "+shQuote(marker),
+				"\texit 1",
+				"fi",
+			),
+		})
+
+		errs := make(chan error, 2)
+
+		go func() { errs <- r.CleanupAfterDeadShim(context.Background(), c) }()
+		go func() { errs <- r.CleanupAfterDeadShim(context.Background(), c) }()
+
+		// Both overlapping callers see the same failure, and the command ran once.
+		Expect(<-errs).To(HaveOccurred())
+		Expect(<-errs).To(HaveOccurred())
+
+		data, err := os.ReadFile(countFile)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.Fields(string(data))).To(HaveLen(1))
+
+		Expect(r.CleanupAfterDeadShim(context.Background(), c)).To(Succeed())
+
+		// A failed attempt is retried, a successful one is not.
+		Expect(r.CleanupAfterDeadShim(context.Background(), c)).To(Succeed())
+
+		data, err = os.ReadFile(countFile)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.Fields(string(data))).To(HaveLen(2))
+	})
+
 	It("should not run the shim delete when the runtime state is gone", func() {
-		bundleDir := GinkgoT().TempDir()
-		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{
+		c := newTestContainerWithState(&oci.ContainerState{
 			Status:   oci.ContainerStateStopped,
 			Finished: time.Now(),
 		})
