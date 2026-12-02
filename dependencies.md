@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
+_Generated on Wed, 02 Dec 2026 11:51:41 UTC for commit [8867dd6][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/5a583f3225ef0b1bc3145f6d0e56c850f3afef99
+[0]: https://github.com/cri-o/cri-o/commit/8867dd637bfc41beab2465b03efea59c20cf8540
 
 ## Outdated Dependencies
 
@@ -11,8 +11,11 @@ _Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
 | github.com/checkpoint-restore/checkpointctl            | v1.6.0                             | v1.7.0                             | true   | true             |
 | github.com/containerd/containerd/api                   | v1.10.0                            | v1.12.0                            | true   | true             |
 | github.com/containers/conmon                           | v2.0.20+incompatible               | v2.2.1+incompatible                | true   | true             |
-| github.com/kata-containers/kata-containers/src/runtime | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261201134741-1917d0c8369d | true   | true             |
+| github.com/coreos/go-systemd/v22                       | v22.7.0                            | v22.8.0                            | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261202110504-61dd8c43d3d1 | true   | true             |
+| github.com/moby/sys/mountinfo                          | v0.7.3                             | v0.7.4                             | true   | true             |
 | github.com/moby/sys/user                               | v0.5.0                             | v0.5.1                             | true   | true             |
+| github.com/onsi/ginkgo/v2                              | v2.34.0                            | v2.35.0                            | true   | true             |
 | github.com/opencontainers/cgroups                      | v0.1.1                             | v0.1.2                             | true   | true             |
 | go.podman.io/common                                    | v0.68.1                            | v0.70.0                            | true   | true             |
 | go.podman.io/image/v5                                  | v5.40.0                            | v5.42.1                            | true   | true             |
@@ -26,7 +29,7 @@ _Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
 | capnproto.org/go/capnp/v3                                                   | v3.1.0-alpha.2                        |                                    | false  | true             |
 | cel.dev/expr                                                                | v0.25.3                               | v0.26.0                            | false  | true             |
 | chainguard.dev/go-grpc-kit                                                  | v0.17.17                              | v0.21.0                            | false  | true             |
-| chainguard.dev/sdk                                                          | v0.1.55                               | v0.4.17                            | false  | true             |
+| chainguard.dev/sdk                                                          | v0.1.55                               | v0.4.20                            | false  | true             |
 | cloud.google.com/go                                                         | v0.123.0                              |                                    | false  | true             |
 | cloud.google.com/go/accessapproval                                          | v1.8.8                                | v1.15.1                            | false  | true             |
 | cloud.google.com/go/accesscontextmanager                                    | v1.9.7                                | v1.17.1                            | false  | true             |
@@ -198,7 +201,7 @@ _Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
 | github.com/aws/aws-sdk-go-v2/service/sso                                    | v1.30.17                              | v1.39.8                            | false  | true             |
 | github.com/aws/aws-sdk-go-v2/service/ssooidc                                | v1.35.21                              | v1.44.8                            | false  | true             |
 | github.com/aws/aws-sdk-go-v2/service/sts                                    | v1.42.1                               | v1.54.0                            | false  | true             |
-| github.com/aws/smithy-go                                                    | v1.25.1                               | v1.28.12                           | false  | true             |
+| github.com/aws/smithy-go                                                    | v1.25.1                               | v1.28.13                           | false  | true             |
 | github.com/beorn7/perks                                                     | v1.0.1                                |                                    | false  | true             |
 | github.com/blang/semver                                                     | v3.5.1+incompatible                   |                                    | false  | true             |
 | github.com/blang/semver/v4                                                  | v4.0.0                                |                                    | true   | true             |
@@ -257,7 +260,7 @@ _Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
 | github.com/containers/storage                                               | v1.59.1                               |                                    | false  | true             |
 | github.com/coreos/go-iptables                                               | v0.8.0                                |                                    | false  | true             |
 | github.com/coreos/go-oidc/v3                                                | v3.21.0                               |                                    | false  | true             |
-| github.com/coreos/go-systemd/v22                                            | v22.7.0                               |                                    | true   | true             |
+| github.com/coreos/go-systemd/v22                                            | v22.7.0                               | v22.8.0                            | true   | true             |
 | github.com/cpuguy83/go-md2man/v2                                            | v2.0.7                                |                                    | false  | true             |
 | github.com/creack/pty                                                       | v1.1.24                               |                                    | true   | true             |
 | github.com/cri-o/crio-credential-provider                                   | v0.1.2                                |                                    | true   | true             |
@@ -303,21 +306,21 @@ _Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
 | github.com/go-openapi/loads                                                 | v0.25.3                               | v0.25.4                            | false  | true             |
 | github.com/go-openapi/runtime                                               | v0.33.3                               | v0.33.5                            | false  | true             |
 | github.com/go-openapi/runtime/server-middleware                             | v0.33.3                               | v0.33.5                            | false  | true             |
-| github.com/go-openapi/spec                                                  | v1.0.1                                |                                    | false  | true             |
-| github.com/go-openapi/strfmt                                                | v0.27.4                               |                                    | false  | true             |
-| github.com/go-openapi/swag                                                  | v0.29.2                               |                                    | false  | true             |
-| github.com/go-openapi/swag/cmdutils                                         | v0.29.2                               |                                    | false  | true             |
-| github.com/go-openapi/swag/conv                                             | v0.29.2                               |                                    | false  | true             |
-| github.com/go-openapi/swag/fileutils                                        | v0.29.2                               |                                    | false  | true             |
-| github.com/go-openapi/swag/jsonutils                                        | v0.29.2                               |                                    | false  | true             |
-| github.com/go-openapi/swag/jsonutils/fixtures_test                          | v0.29.2                               |                                    | false  | true             |
-| github.com/go-openapi/swag/loading                                          | v0.29.2                               |                                    | false  | true             |
-| github.com/go-openapi/swag/mangling                                         | v0.29.2                               |                                    | false  | true             |
-| github.com/go-openapi/swag/netutils                                         | v0.29.2                               |                                    | false  | true             |
-| github.com/go-openapi/swag/pools                                            | v0.29.2                               |                                    | false  | true             |
-| github.com/go-openapi/swag/stringutils                                      | v0.29.2                               |                                    | false  | true             |
-| github.com/go-openapi/swag/typeutils                                        | v0.29.2                               |                                    | false  | true             |
-| github.com/go-openapi/swag/yamlutils                                        | v0.29.2                               |                                    | false  | true             |
+| github.com/go-openapi/spec                                                  | v1.0.1                                | v1.0.2                             | false  | true             |
+| github.com/go-openapi/strfmt                                                | v0.27.4                               | v0.27.5                            | false  | true             |
+| github.com/go-openapi/swag                                                  | v0.29.2                               | v0.29.3                            | false  | true             |
+| github.com/go-openapi/swag/cmdutils                                         | v0.29.2                               | v0.29.3                            | false  | true             |
+| github.com/go-openapi/swag/conv                                             | v0.29.2                               | v0.29.3                            | false  | true             |
+| github.com/go-openapi/swag/fileutils                                        | v0.29.2                               | v0.29.3                            | false  | true             |
+| github.com/go-openapi/swag/jsonutils                                        | v0.29.2                               | v0.29.3                            | false  | true             |
+| github.com/go-openapi/swag/jsonutils/fixtures_test                          | v0.29.2                               | v0.29.3                            | false  | true             |
+| github.com/go-openapi/swag/loading                                          | v0.29.2                               | v0.29.3                            | false  | true             |
+| github.com/go-openapi/swag/mangling                                         | v0.29.2                               | v0.29.3                            | false  | true             |
+| github.com/go-openapi/swag/netutils                                         | v0.29.2                               | v0.29.3                            | false  | true             |
+| github.com/go-openapi/swag/pools                                            | v0.29.2                               | v0.29.3                            | false  | true             |
+| github.com/go-openapi/swag/stringutils                                      | v0.29.2                               | v0.29.3                            | false  | true             |
+| github.com/go-openapi/swag/typeutils                                        | v0.29.2                               | v0.29.3                            | false  | true             |
+| github.com/go-openapi/swag/yamlutils                                        | v0.29.2                               | v0.29.3                            | false  | true             |
 | github.com/go-openapi/testify/enable/yaml/v2                                | v2.7.0                                | v2.8.1                             | false  | true             |
 | github.com/go-openapi/testify/v2                                            | v2.8.0                                | v2.8.1                             | false  | true             |
 | github.com/go-openapi/validate                                              | v1.0.0                                | v1.0.3                             | false  | true             |
@@ -345,7 +348,7 @@ _Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
 | github.com/google/renameio                                                  | v1.0.1                                |                                    | true   | true             |
 | github.com/google/s2a-go                                                    | v0.1.9                                | v0.1.11                            | false  | true             |
 | github.com/google/uuid                                                      | v1.6.0                                |                                    | true   | true             |
-| github.com/googleapis/enterprise-certificate-proxy                          | v0.3.15                               | v0.3.25                            | false  | true             |
+| github.com/googleapis/enterprise-certificate-proxy                          | v0.3.15                               | v0.3.26                            | false  | true             |
 | github.com/googleapis/gax-go/v2                                             | v2.22.0                               | v2.27.0                            | false  | true             |
 | github.com/gorilla/mux                                                      | v1.8.1                                |                                    | false  | true             |
 | github.com/gorilla/websocket                                                | v1.5.4-0.20250319132907-e064f32e3674  |                                    | false  | true             |
@@ -365,7 +368,7 @@ _Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
 | github.com/hashicorp/golang-lru/v2                                          | v2.0.7                                |                                    | false  | true             |
 | github.com/hashicorp/hcl                                                    | v1.0.1-vault-7                        |                                    | false  | true             |
 | github.com/hashicorp/vault/api                                              | v1.22.0                               | v1.23.0                            | false  | true             |
-| github.com/huandu/xstrings                                                  | v1.5.0                                | v1.6.6                             | false  | true             |
+| github.com/huandu/xstrings                                                  | v1.5.0                                | v1.6.7                             | false  | true             |
 | github.com/ianlancetaylor/demangle                                          | v0.0.0-20250417193237-f615e6bd150b    | v0.0.0-20261130012334-e0087895d102 | false  | true             |
 | github.com/inconshreveable/mousetrap                                        | v1.1.0                                |                                    | false  | true             |
 | github.com/insomniacslk/dhcp                                                | v0.0.0-20260719225207-c76316d4aa82    | v0.0.0-20261014062924-c6bb46ad3f3a | false  | true             |
@@ -380,7 +383,7 @@ _Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
 | github.com/jpillora/backoff                                                 | v1.0.0                                | v1.1.0                             | false  | true             |
 | github.com/json-iterator/go                                                 | v1.1.12                               |                                    | true   | true             |
 | github.com/julienschmidt/httprouter                                         | v1.3.0                                |                                    | false  | true             |
-| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261201134741-1917d0c8369d | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261202110504-61dd8c43d3d1 | true   | true             |
 | github.com/kelseyhightower/envconfig                                        | v1.4.0                                |                                    | false  | true             |
 | github.com/keybase/go-keychain                                              | v0.0.1                                |                                    | false  | true             |
 | github.com/kisielk/errcheck                                                 | v1.5.0                                | v1.30.0                            | false  | true             |
@@ -394,7 +397,7 @@ _Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
 | github.com/kr/pretty                                                        | v0.3.1                                |                                    | false  | true             |
 | github.com/kr/text                                                          | v0.2.0                                |                                    | false  | true             |
 | github.com/kylelemons/godebug                                               | v1.1.0                                |                                    | false  | true             |
-| github.com/letsencrypt/boulder                                              | v0.20260223.0                         | v0.20261117.0                      | false  | true             |
+| github.com/letsencrypt/boulder                                              | v0.20260223.0                         | v0.20261201.0                      | false  | true             |
 | github.com/lithammer/dedent                                                 | v1.1.0                                |                                    | false  | true             |
 | github.com/magefile/mage                                                    | v1.15.0                               | v1.17.2                            | false  | true             |
 | github.com/magiconair/properties                                            | v1.8.10                               | v1.18.13                           | false  | true             |
@@ -429,7 +432,7 @@ _Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
 | github.com/moby/spdystream                                                  | v0.5.1                                |                                    | false  | true             |
 | github.com/moby/sys/capability                                              | v0.5.0                                |                                    | true   | true             |
 | github.com/moby/sys/devices                                                 | v0.1.1                                |                                    | true   | true             |
-| github.com/moby/sys/mountinfo                                               | v0.7.3                                |                                    | true   | true             |
+| github.com/moby/sys/mountinfo                                               | v0.7.3                                | v0.7.4                             | true   | true             |
 | github.com/moby/sys/sequential                                              | v0.6.0                                | v0.7.0                             | false  | true             |
 | github.com/moby/sys/signal                                                  | v0.7.0                                | v0.7.1                             | false  | true             |
 | github.com/moby/sys/symlink                                                 | v0.2.0                                | v0.3.0                             | false  | true             |
@@ -454,7 +457,7 @@ _Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
 | github.com/olekukonko/errors                                                | v1.2.0                                | v1.3.0                             | false  | true             |
 | github.com/olekukonko/ll                                                    | v0.1.6                                | v0.1.9                             | false  | true             |
 | github.com/olekukonko/tablewriter                                           | v1.1.5                                |                                    | false  | true             |
-| github.com/onsi/ginkgo/v2                                                   | v2.34.0                               |                                    | true   | true             |
+| github.com/onsi/ginkgo/v2                                                   | v2.34.0                               | v2.35.0                            | true   | true             |
 | github.com/onsi/gomega                                                      | v1.44.0                               |                                    | true   | true             |
 | github.com/opencontainers/cgroups                                           | v0.1.1                                | v0.1.2                             | true   | true             |
 | github.com/opencontainers/go-digest                                         | v1.0.0                                |                                    | true   | true             |
@@ -608,7 +611,7 @@ _Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
 | golang.org/x/oauth2                                                         | v0.37.0                               | v0.38.0                            | false  | true             |
 | golang.org/x/sync                                                           | v0.25.0                               |                                    | true   | true             |
 | golang.org/x/sys                                                            | v0.50.0                               |                                    | true   | true             |
-| golang.org/x/telemetry                                                      | v0.0.0-20261009151841-97e8ea77aa2a    | v0.0.0-20261124234621-1402bdb29cb5 | false  | true             |
+| golang.org/x/telemetry                                                      | v0.0.0-20261009151841-97e8ea77aa2a    | v0.0.0-20261201230855-18e914746031 | false  | true             |
 | golang.org/x/term                                                           | v0.48.0                               |                                    | false  | true             |
 | golang.org/x/text                                                           | v0.44.0                               |                                    | false  | true             |
 | golang.org/x/time                                                           | v0.16.0                               |                                    | false  | true             |
@@ -618,9 +621,9 @@ _Generated on Tue, 01 Dec 2026 18:26:48 UTC for commit [5a583f3][0]._
 | golang.org/x/xerrors                                                        | v0.0.0-20200804184101-5ec99f83aff1    | v0.0.0-20240903120638-7835f813f4da | false  | true             |
 | gonum.org/v1/gonum                                                          | v0.17.0                               |                                    | false  | true             |
 | google.golang.org/api                                                       | v0.280.0                              | v0.317.0                           | false  | true             |
-| google.golang.org/genproto                                                  | v0.0.0-20260319201613-d00831a3d3e7    | v0.0.0-20261130183617-828f6ef09496 | false  | true             |
-| google.golang.org/genproto/googleapis/api                                   | v0.0.0-20261012220534-4341edf3f941    | v0.0.0-20261130183617-828f6ef09496 | false  | true             |
-| google.golang.org/genproto/googleapis/rpc                                   | v0.0.0-20261005182115-fad411399dd8    | v0.0.0-20261130183617-828f6ef09496 | false  | true             |
+| google.golang.org/genproto                                                  | v0.0.0-20260319201613-d00831a3d3e7    | v0.0.0-20261201194521-28d205f37f71 | false  | true             |
+| google.golang.org/genproto/googleapis/api                                   | v0.0.0-20261012220534-4341edf3f941    | v0.0.0-20261201194521-28d205f37f71 | false  | true             |
+| google.golang.org/genproto/googleapis/rpc                                   | v0.0.0-20261005182115-fad411399dd8    | v0.0.0-20261201194521-28d205f37f71 | false  | true             |
 | google.golang.org/grpc                                                      | v1.85.0                               |                                    | true   | true             |
 | google.golang.org/protobuf                                                  | v1.36.12                              |                                    | true   | true             |
 | gopkg.in/alecthomas/kingpin.v2                                              | v2.2.6                                | v2.4.0                             | false  | true             |
