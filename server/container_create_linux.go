@@ -16,6 +16,7 @@ import (
 	rspec "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/opencontainers/runtime-tools/generate"
 	libartTypes "go.podman.io/common/pkg/libartifact/types"
+	cstorage "go.podman.io/storage"
 	"go.podman.io/storage/pkg/idtools"
 	"go.podman.io/storage/pkg/mount"
 	"golang.org/x/sys/unix"
@@ -174,7 +175,7 @@ func (s *Server) addOCIBindMounts(
 	ctrInfo *storage.ContainerInfo,
 	maybeRelabel, skipRelabel, cgroup2RW, idMapSupport, rroSupport bool,
 	sb *sandbox.Sandbox,
-) ([]oci.ContainerVolume, []rspec.Mount, []*safeMountInfo, error) {
+) (_ []oci.ContainerVolume, _ []rspec.Mount, _ []*safeMountInfo, retErr error) {
 	ctx, span := log.StartSpan(ctx)
 	defer span.End()
 
@@ -247,6 +248,9 @@ func (s *Server) addOCIBindMounts(
 
 	var safeMounts []*safeMountInfo
 
+	// The caller only gets the safe mounts on success.
+	defer func() { closeSafeMountsOnError(safeMounts, retErr) }()
+
 	for _, m := range mounts {
 		dest := m.GetContainerPath()
 		if dest == "" {
@@ -292,7 +296,7 @@ func (s *Server) addOCIBindMounts(
 				specgen,
 				imageVolumesPath,
 				m,
-				ctrInfo.RunDir,
+				ctrInfo,
 				namespace,
 				sb,
 			)
@@ -515,6 +519,17 @@ func (s *Server) addOCIBindMounts(
 	return volumes, ociMounts, safeMounts, nil
 }
 
+// closeSafeMountsOnError closes the safe mounts if the provided error is not nil.
+func closeSafeMountsOnError(safeMounts []*safeMountInfo, err error) {
+	if err == nil {
+		return
+	}
+
+	for _, safeMount := range safeMounts {
+		safeMount.Close()
+	}
+}
+
 // mountArtifact binds artifact blobs to the container filesystem based on the provided mount configuration.
 func (s *Server) mountArtifact(
 	ctx context.Context,
@@ -658,7 +673,8 @@ func (s *Server) mountImage(
 	specgen *generate.Generator,
 	imageVolumesPath string,
 	m *types.Mount,
-	runDir, namespace string,
+	ctrInfo *storage.ContainerInfo,
+	namespace string,
 	sb *sandbox.Sandbox,
 ) (*oci.ContainerVolume, *safeMountInfo, error) {
 	if m == nil || m.GetImage() == nil || m.GetImage().GetImage() == "" ||
@@ -699,7 +715,18 @@ func (s *Server) mountImage(
 
 	log.Debugf(ctx, "Image ID to mount: %v", imageID)
 
-	mountPoint, err := s.MountImageByID(ctx, imageID)
+	idMappings, err := s.imageVolumeIDMappings(ctx, m, sb)
+	if err != nil {
+		return nil, nil, fmt.Errorf("get ID mappings: %w", err)
+	}
+
+	var mountPoint string
+	if idMappings != nil {
+		mountPoint, err = s.createIDMappedImageVolume(ctx, sb, ctrInfo, status.ID, idMappings)
+	} else {
+		mountPoint, err = s.MountImageByID(ctx, imageID)
+	}
+
 	if err != nil {
 		return nil, nil, fmt.Errorf("mount storage: %w", err)
 	}
@@ -712,7 +739,7 @@ func (s *Server) mountImage(
 		//
 		// We cannot create non-existing paths within the image volume because
 		// they're mounted read-only.
-		safeMount, err = safeMountSubPath(mountPoint, m.GetImageSubPath(), runDir)
+		safeMount, err = safeMountSubPath(mountPoint, m.GetImageSubPath(), ctrInfo.RunDir)
 		if err != nil {
 			if errors.Is(err, unix.ENOENT) {
 				// This is a user-facing error message from a kubelet event, means we should make it as meaningful as possible.
@@ -730,19 +757,31 @@ func (s *Server) mountImage(
 		log.Debugf(ctx, "Using final mount path: %s", mountPoint)
 	}
 
-	const overlay = "overlay"
+	if idMappings != nil {
+		// The mount is already ID mapped, labeled and private to the
+		// container, means it can be used as it is.
+		specgen.AddMount(rspec.Mount{
+			Type:        "bind",
+			Source:      mountPoint,
+			Destination: m.GetContainerPath(),
+			Options:     append([]string{"bind", "rprivate"}, storage.ImageVolumeMountOptions()...),
+		})
+		log.Debugf(ctx, "Added bind mount for ID mapped image volume %s", mountPoint)
+	} else {
+		const overlay = "overlay"
 
-	specgen.AddMount(rspec.Mount{
-		Type:        overlay,
-		Source:      overlay,
-		Destination: m.GetContainerPath(),
-		Options: []string{
-			"lowerdir=" + mountPoint + ":" + imageVolumesPath,
-		},
-		UIDMappings: lib.ConvertCRIToOCIMappings(m.GetUidMappings()),
-		GIDMappings: lib.ConvertCRIToOCIMappings(m.GetGidMappings()),
-	})
-	log.Debugf(ctx, "Added overlay mount from %s to %s", mountPoint, imageVolumesPath)
+		// The overlay allows using a dedicated SELinux label per container
+		// while sharing the mounted image between them.
+		specgen.AddMount(rspec.Mount{
+			Type:        overlay,
+			Source:      overlay,
+			Destination: m.GetContainerPath(),
+			Options: []string{
+				"lowerdir=" + mountPoint + ":" + imageVolumesPath,
+			},
+		})
+		log.Debugf(ctx, "Added overlay mount from %s to %s", mountPoint, imageVolumesPath)
+	}
 
 	return &oci.ContainerVolume{
 		ContainerPath:     m.GetContainerPath(),
@@ -753,6 +792,71 @@ func (s *Server) mountImage(
 		SelinuxRelabel:    m.GetSelinuxRelabel(),
 		Image:             &types.ImageSpec{Image: imageID},
 	}, safeMount, nil
+}
+
+// imageVolumeIDMappings returns the ID mappings to be used for an image volume,
+// which are nil if the container does not run in a user namespace.
+func (s *Server) imageVolumeIDMappings(
+	ctx context.Context,
+	m *types.Mount,
+	sb *sandbox.Sandbox,
+) (*idtools.IDMappings, error) {
+	uidMappings, gidMappings := m.GetUidMappings(), m.GetGidMappings()
+	if (len(uidMappings) == 0) != (len(gidMappings) == 0) {
+		return nil, errors.New("both UID and GID mappings or none of them are required")
+	}
+
+	// The kubelet sets the ID mappings on all mounts of a user namespaced pod.
+	if len(uidMappings) > 0 {
+		return lib.ConvertCRIToStorageIDMappings(uidMappings, gidMappings), nil
+	}
+
+	if sb == nil {
+		return nil, nil
+	}
+
+	// The mount has no ID mappings if the user namespace got requested by an
+	// annotation or the configuration.
+	return s.getSandboxIDMappings(ctx, sb)
+}
+
+// createIDMappedImageVolume mounts the image for the container by using the
+// provided ID mappings and returns the mount point.
+//
+// Sharing a single image mount between containers is not possible in that
+// case: Neither the mounted image nor an overlay on top of it can be ID mapped
+// by the OCI runtime on kernels older than 7.3. Mounting the image with ID
+// mapped lower layers is what containers/storage does for the root filesystem
+// of user namespaced containers.
+func (s *Server) createIDMappedImageVolume(
+	ctx context.Context,
+	sb *sandbox.Sandbox,
+	ctrInfo *storage.ContainerInfo,
+	imageID storage.StorageImageID,
+	idMappings *idtools.IDMappings,
+) (string, error) {
+	if sb == nil {
+		return "", errors.New("no sandbox provided")
+	}
+
+	runtimeSvc, err := s.StorageRuntimeServer(sb)
+	if err != nil {
+		return "", fmt.Errorf("get runtime service: %w", err)
+	}
+
+	log.Debugf(ctx, "Creating ID mapped image volume for container %s", ctrInfo.ID)
+
+	return runtimeSvc.CreateImageVolume(
+		sb.Name(),
+		sb.ID(),
+		ctrInfo.ID,
+		imageID,
+		&cstorage.IDMappingOptions{
+			UIDMap: idMappings.UIDs(),
+			GIDMap: idMappings.GIDs(),
+		},
+		ctrInfo.MountLabel,
+	)
 }
 
 func (s *Server) ensureImageVolumesPath(

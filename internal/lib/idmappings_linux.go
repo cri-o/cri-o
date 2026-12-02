@@ -53,3 +53,13 @@ func ConvertCRIToOCIMappings(m []*types.IDMapping) []rspec.LinuxIDMapping {
 
 	return ids
 }
+
+// ConvertCRIToStorageIDMappings converts CRI ID mappings to storage ID mappings.
+func ConvertCRIToStorageIDMappings(
+	uidMappings, gidMappings []*types.IDMapping,
+) *idtools.IDMappings {
+	return ConvertOCIToStorageIDMappings(
+		ConvertCRIToOCIMappings(uidMappings),
+		ConvertCRIToOCIMappings(gidMappings),
+	)
+}

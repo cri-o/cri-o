@@ -2,11 +2,14 @@ package storage_test
 
 import (
 	"context"
+	"fmt"
 
+	json "github.com/json-iterator/go"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.podman.io/image/v5/types"
 	cs "go.podman.io/storage"
+	"go.podman.io/storage/pkg/idtools"
 	"go.uber.org/mock/gomock"
 
 	"github.com/cri-o/cri-o/internal/mockutils"
@@ -50,6 +53,21 @@ var _ = t.Describe("Runtime", func() {
 	AfterEach(func() {
 		mockCtrl.Finish()
 	})
+
+	// The lookup of the image volumes of a container, which has the provided ones.
+	mockImageVolumes := func(volumes ...*cs.Container) mockutils.MockSequence {
+		calls := []any{imageServerMock.EXPECT().GetStore().Return(storeMock)}
+
+		for i, volume := range volumes {
+			calls = append(calls, storeMock.EXPECT().
+				Container(fmt.Sprintf("containerID-image-volume-%d", i)).
+				Return(volume, nil))
+		}
+
+		return mockutils.InOrder(append(calls, storeMock.EXPECT().
+			Container(fmt.Sprintf("containerID-image-volume-%d", len(volumes))).
+			Return(nil, cs.ErrContainerUnknown))...)
+	}
 
 	// The part of runtimeService.CreateContainer before a CreateContainer call, if the image already exists locally.
 	mockCreateContainerImageExists := func() mockutils.MockSequence {
@@ -196,12 +214,59 @@ var _ = t.Describe("Runtime", func() {
 	t.Describe("StopContainer", func() {
 		It("should succeed to stop a container", func() {
 			// Given
-			gomock.InOrder(
+			mockutils.InOrder(
 				imageServerMock.EXPECT().GetStore().Return(storeMock),
 				storeMock.EXPECT().Container(gomock.Any()).
-					Return(&cs.Container{}, nil),
+					Return(&cs.Container{ID: "containerID"}, nil),
+				mockImageVolumes(),
 				imageServerMock.EXPECT().GetStore().Return(storeMock),
-				storeMock.EXPECT().Unmount(gomock.Any(), gomock.Any()).
+				storeMock.EXPECT().Unmount("containerID", true).
+					Return(true, nil),
+			)
+
+			// When
+			err := sut.StopContainer(ctx, "id")
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("should succeed to stop a container with image volumes", func() {
+			// Given
+			mockutils.InOrder(
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().Container(gomock.Any()).
+					Return(&cs.Container{ID: "containerID"}, nil),
+				mockImageVolumes(&cs.Container{ID: "volume0"}, &cs.Container{ID: "volume1"}),
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().Unmount("volume0", true).
+					Return(false, t.TestError),
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().Unmount("volume1", true).
+					Return(true, nil),
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().Unmount("containerID", true).
+					Return(true, nil),
+			)
+
+			// When
+			err := sut.StopContainer(ctx, "id")
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("should succeed to stop a container on image volume retrieval error", func() {
+			// Given
+			mockutils.InOrder(
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().Container(gomock.Any()).
+					Return(&cs.Container{ID: "containerID"}, nil),
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().Container("containerID-image-volume-0").
+					Return(nil, t.TestError),
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().Unmount("containerID", true).
 					Return(true, nil),
 			)
 
@@ -239,10 +304,11 @@ var _ = t.Describe("Runtime", func() {
 
 		It("should fail to stop a container on unmount error", func() {
 			// Given
-			gomock.InOrder(
+			mockutils.InOrder(
 				imageServerMock.EXPECT().GetStore().Return(storeMock),
 				storeMock.EXPECT().Container(gomock.Any()).
-					Return(&cs.Container{}, nil),
+					Return(&cs.Container{ID: "containerID"}, nil),
+				mockImageVolumes(),
 				imageServerMock.EXPECT().GetStore().Return(storeMock),
 				storeMock.EXPECT().Unmount(gomock.Any(), gomock.Any()).
 					Return(false, t.TestError),
@@ -433,17 +499,24 @@ var _ = t.Describe("Runtime", func() {
 	})
 
 	t.Describe("DeleteContainer", func() {
-		It("should succeed to delete a container", func() {
-			// Given
-			gomock.InOrder(
-				imageServerMock.EXPECT().GetStore().Return(storeMock),
-				storeMock.EXPECT().Container(gomock.Any()).
-					Return(&cs.Container{}, nil),
+		// The deletion of a single container or image volume.
+		mockDeleteContainer := func(id string, err error) mockutils.MockSequence {
+			return mockutils.InOrder(
 				imageServerMock.EXPECT().GetStore().Return(storeMock),
 				storeMock.EXPECT().Layer("").Return(nil, nil),
 				imageServerMock.EXPECT().GetStore().Return(storeMock),
-				storeMock.EXPECT().DeleteContainer(gomock.Any()).
-					Return(nil),
+				storeMock.EXPECT().DeleteContainer(id).Return(err),
+			)
+		}
+
+		It("should succeed to delete a container", func() {
+			// Given
+			mockutils.InOrder(
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().Container(gomock.Any()).
+					Return(&cs.Container{ID: "containerID"}, nil),
+				mockImageVolumes(),
+				mockDeleteContainer("containerID", nil),
 			)
 
 			// When
@@ -451,6 +524,61 @@ var _ = t.Describe("Runtime", func() {
 
 			// Then
 			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("should succeed to delete a container with image volumes", func() {
+			// Given
+			mockutils.InOrder(
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().Container(gomock.Any()).
+					Return(&cs.Container{ID: "containerID"}, nil),
+				mockImageVolumes(&cs.Container{ID: "volume0"}, &cs.Container{ID: "volume1"}),
+				mockDeleteContainer("volume1", nil),
+				mockDeleteContainer("volume0", nil),
+				mockDeleteContainer("containerID", nil),
+			)
+
+			// When
+			err := sut.DeleteContainer(ctx, "id")
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("should fail to delete a container on image volume deletion error", func() {
+			// Given
+			mockutils.InOrder(
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().Container(gomock.Any()).
+					Return(&cs.Container{ID: "containerID"}, nil),
+				mockImageVolumes(&cs.Container{ID: "volume0"}, &cs.Container{ID: "volume1"}),
+				mockDeleteContainer("volume1", nil),
+				mockDeleteContainer("volume0", t.TestError),
+			)
+
+			// When
+			err := sut.DeleteContainer(ctx, "id")
+
+			// Then
+			Expect(err).To(MatchError(t.TestError))
+		})
+
+		It("should fail to delete a container on image volume retrieval error", func() {
+			// Given
+			mockutils.InOrder(
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().Container(gomock.Any()).
+					Return(&cs.Container{ID: "containerID"}, nil),
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().Container("containerID-image-volume-0").
+					Return(nil, t.TestError),
+			)
+
+			// When
+			err := sut.DeleteContainer(ctx, "id")
+
+			// Then
+			Expect(err).To(MatchError(t.TestError))
 		})
 
 		It("should fail to delete a container on invalid ID", func() {
@@ -480,15 +608,12 @@ var _ = t.Describe("Runtime", func() {
 
 		It("should fail to delete a container on store deletion error", func() {
 			// Given
-			gomock.InOrder(
+			mockutils.InOrder(
 				imageServerMock.EXPECT().GetStore().Return(storeMock),
 				storeMock.EXPECT().Container(gomock.Any()).
-					Return(&cs.Container{}, nil),
-				imageServerMock.EXPECT().GetStore().Return(storeMock),
-				storeMock.EXPECT().Layer("").Return(nil, nil),
-				imageServerMock.EXPECT().GetStore().Return(storeMock),
-				storeMock.EXPECT().DeleteContainer(gomock.Any()).
-					Return(t.TestError),
+					Return(&cs.Container{ID: "containerID"}, nil),
+				mockImageVolumes(),
+				mockDeleteContainer("containerID", t.TestError),
 			)
 
 			// When
@@ -496,6 +621,159 @@ var _ = t.Describe("Runtime", func() {
 
 			// Then
 			Expect(err).To(HaveOccurred())
+		})
+	})
+
+	t.Describe("CreateImageVolume", func() {
+		const mountLabel = "system_u:object_r:container_file_t:s0:c4,c5"
+
+		idMappings := &cs.IDMappingOptions{
+			UIDMap: []idtools.IDMap{{ContainerID: 0, HostID: 100000, Size: 65536}},
+			GIDMap: []idtools.IDMap{{ContainerID: 0, HostID: 200000, Size: 65536}},
+		}
+
+		// The creation of the image volume with the provided name.
+		mockCreateImageVolume := func(name string) *gomock.Call {
+			return storeMock.EXPECT().CreateContainer(
+				"", []string{name}, imageID.IDStringForOutOfProcessConsumptionOnly(), "",
+				gomock.Any(), gomock.Any(),
+			).DoAndReturn(func(
+				_ string, _ []string, _, _, mdata string, options *cs.ContainerOptions,
+			) (*cs.Container, error) {
+				metadata := storage.RuntimeContainerMetadata{}
+				Expect(json.Unmarshal([]byte(mdata), &metadata)).To(Succeed())
+				Expect(storage.IsCrioContainer(&metadata)).To(BeTrue())
+				Expect(metadata.ImageVolumeOf).To(Equal("containerID"))
+				Expect(metadata.ContainerName).To(Equal(name))
+				Expect(metadata.Pod).To(BeFalse())
+
+				Expect(options.MountOpts).To(Equal([]string{"ro", "nodev", "nosuid", "noexec"}))
+				Expect(options.LabelOpts).To(Equal([]string{"disable"}))
+				Expect(options.IDMappingOptions).To(Equal(*idMappings))
+
+				return &cs.Container{ID: "volumeID"}, nil
+			})
+		}
+
+		It("should succeed to create an image volume", func() {
+			// Given
+			mockutils.InOrder(
+				mockImageVolumes(),
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				mockCreateImageVolume("containerID-image-volume-0"),
+				storeMock.EXPECT().Mount("volumeID", mountLabel).Return("mountPoint", nil),
+			)
+
+			// When
+			mountPoint, err := sut.CreateImageVolume(
+				"podName", "podID", "containerID", imageID, idMappings, mountLabel,
+			)
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+			Expect(mountPoint).To(Equal("mountPoint"))
+		})
+
+		It("should succeed to create an additional image volume", func() {
+			// Given
+			mockutils.InOrder(
+				mockImageVolumes(&cs.Container{ID: "volume0"}),
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				mockCreateImageVolume("containerID-image-volume-1"),
+				storeMock.EXPECT().Mount("volumeID", mountLabel).Return("mountPoint", nil),
+			)
+
+			// When
+			mountPoint, err := sut.CreateImageVolume(
+				"podName", "podID", "containerID", imageID, idMappings, mountLabel,
+			)
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+			Expect(mountPoint).To(Equal("mountPoint"))
+		})
+
+		It("should fail to create an image volume on invalid pod name", func() {
+			// Given
+			// When
+			_, err := sut.CreateImageVolume(
+				"",
+				"podID",
+				"containerID",
+				imageID,
+				idMappings,
+				mountLabel,
+			)
+
+			// Then
+			Expect(err).To(Equal(storage.ErrInvalidPodName))
+		})
+
+		It("should fail to create an image volume on invalid container ID", func() {
+			// Given
+			// When
+			_, err := sut.CreateImageVolume("podName", "podID", "", imageID, idMappings, mountLabel)
+
+			// Then
+			Expect(err).To(Equal(storage.ErrInvalidContainerID))
+		})
+
+		It("should fail to create an image volume on image volume retrieval error", func() {
+			// Given
+			mockutils.InOrder(
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().Container("containerID-image-volume-0").
+					Return(nil, t.TestError),
+			)
+
+			// When
+			_, err := sut.CreateImageVolume(
+				"podName", "podID", "containerID", imageID, idMappings, mountLabel,
+			)
+
+			// Then
+			Expect(err).To(MatchError(t.TestError))
+		})
+
+		It("should fail to create an image volume on container creation error", func() {
+			// Given
+			mockutils.InOrder(
+				mockImageVolumes(),
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().CreateContainer(gomock.Any(), gomock.Any(),
+					gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(nil, t.TestError),
+			)
+
+			// When
+			_, err := sut.CreateImageVolume(
+				"podName", "podID", "containerID", imageID, idMappings, mountLabel,
+			)
+
+			// Then
+			Expect(err).To(MatchError(t.TestError))
+		})
+
+		It("should delete the image volume on mount error", func() {
+			// Given
+			mockutils.InOrder(
+				mockImageVolumes(),
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				mockCreateImageVolume("containerID-image-volume-0"),
+				storeMock.EXPECT().Mount("volumeID", mountLabel).Return("", t.TestError),
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().Layer("").Return(nil, nil),
+				imageServerMock.EXPECT().GetStore().Return(storeMock),
+				storeMock.EXPECT().DeleteContainer("volumeID").Return(nil),
+			)
+
+			// When
+			_, err := sut.CreateImageVolume(
+				"podName", "podID", "containerID", imageID, idMappings, mountLabel,
+			)
+
+			// Then
+			Expect(err).To(MatchError(t.TestError))
 		})
 	})
 

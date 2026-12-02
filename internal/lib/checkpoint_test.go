@@ -73,6 +73,8 @@ var _ = t.Describe("ContainerCheckpoint", func() {
 
 			gomock.InOrder(
 				storeMock.EXPECT().Container(gomock.Any()).Return(&cstorage.Container{}, nil),
+				storeMock.EXPECT().Container("-image-volume-0").
+					Return(nil, cstorage.ErrContainerUnknown),
 				storeMock.EXPECT().Unmount(gomock.Any(), gomock.Any()).Return(true, nil),
 			)
 
@@ -173,6 +175,8 @@ var _ = t.Describe("ContainerCheckpoint", func() {
 					Return([]archive.Change{{Kind: archive.ChangeDelete, Path: "deleted.file"}}, nil),
 				storeMock.EXPECT().Mount(gomock.Any(), gomock.Any()).Return("/tmp/", nil),
 				storeMock.EXPECT().Container(gomock.Any()).Return(&cstorage.Container{}, nil),
+				storeMock.EXPECT().Container("-image-volume-0").
+					Return(nil, cstorage.ErrContainerUnknown),
 				storeMock.EXPECT().Unmount(gomock.Any(), gomock.Any()).Return(true, nil),
 			)
 
@@ -200,6 +204,8 @@ var _ = t.Describe("ContainerCheckpoint", func() {
 
 			gomock.InOrder(
 				storeMock.EXPECT().Container(gomock.Any()).Return(&cstorage.Container{}, nil),
+				storeMock.EXPECT().Container("-image-volume-0").
+					Return(nil, cstorage.ErrContainerUnknown),
 				storeMock.EXPECT().Unmount(gomock.Any(), gomock.Any()).Return(true, t.TestError),
 			)
 
