@@ -139,9 +139,9 @@ func (r RuntimeVM) IsDeleting() bool {
 	return r.isDeleting()
 }
 
-// MarkShimDead records that the container's shim was observed gone.
-func (r RuntimeVM) MarkShimDead() {
-	r.markShimDead()
+// MarkShimUnreachable records that the container's shim connection is gone.
+func (r RuntimeVM) MarkShimUnreachable() {
+	r.markShimUnreachable()
 }
 
 // CloseForDeletion closes the client as a deletion does.

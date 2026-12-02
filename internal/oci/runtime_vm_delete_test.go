@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -73,40 +75,97 @@ func waitForShimArgs(argsFile string) string {
 	return args
 }
 
+// startFakeShim starts a stand-in for the shim daemon whose arguments carry
+// the owner id the liveness check looks for.
+func startFakeShim(ownerID string) *exec.Cmd {
+	shim := exec.Command("sh", "-c", "sleep 60", "-id", ownerID)
+	Expect(shim.Start()).To(Succeed())
+
+	DeferCleanup(func() {
+		_ = shim.Process.Kill() //nolint:errcheck // The process may have exited already.
+		_ = shim.Wait()         //nolint:errcheck // The process was just killed.
+	})
+
+	return shim
+}
+
+// exitedProcessPID returns the pid of a process which has already been reaped.
+func exitedProcessPID() int {
+	cmd := exec.Command("sh", "-c", "exit 0")
+	Expect(cmd.Run()).To(Succeed())
+
+	return cmd.Process.Pid
+}
+
+// writeShimPID records a shim pid in the bundle.
+func writeShimPID(bundlePath string, pid int) {
+	Expect(os.WriteFile(
+		filepath.Join(bundlePath, "shim.pid"),
+		[]byte(strconv.Itoa(pid)),
+		0o644,
+	)).To(Succeed())
+}
+
+// workloadWithSandboxBundles returns a workload container and the bundle of
+// its sandbox, laid out like the container run directories.
+func workloadWithSandboxBundles(sandboxID string) (ctr *oci.Container, sandboxBundle string) {
+	workloadBundle := filepath.Join(
+		GinkgoT().TempDir(), "overlay-containers", "workload", "userdata",
+	)
+	Expect(os.MkdirAll(workloadBundle, 0o755)).To(Succeed())
+
+	sandboxBundle = filepath.Join(
+		filepath.Dir(filepath.Dir(workloadBundle)), sandboxID, "userdata",
+	)
+	Expect(os.MkdirAll(sandboxBundle, 0o755)).To(Succeed())
+
+	ctr = newTestContainerWithBundle(workloadBundle)
+	ctr.SetState(&oci.ContainerState{Status: oci.ContainerStateStopped})
+	ctr.SetSandbox(sandboxID)
+
+	return ctr, sandboxBundle
+}
+
+// runtimeWithFakeShim returns a runtime whose shim binary records its
+// arguments in the returned file.
+func runtimeWithFakeShim() (runtime oci.RuntimeVM, argsFile string) {
+	dir := GinkgoT().TempDir()
+	argsFile = filepath.Join(dir, "args")
+
+	return oci.NewRuntimeVMWithHandler(&crioconfig.RuntimeHandler{
+		RuntimePath: writeFakeShim(dir, argsFile),
+	}), argsFile
+}
+
 var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
-	It("should not run the shim delete for a stopped container without runtime state", func() {
-		// A restored container may still have a running shim, and deleting
-		// through it can block, so the removal must not spawn a shim delete.
+	It("should not run the shim delete when the shim state is unknown", func() {
+		// Without a pid file there is no evidence that the shim died, so the
+		// removal must not risk blocking on a live shim.
 		c := newTestContainerWithState(&oci.ContainerState{
 			Status:   oci.ContainerStateStopped,
 			Finished: time.Now(),
 		})
+		c.SetSandbox(c.ID())
 
-		dir := GinkgoT().TempDir()
-		argsFile := filepath.Join(dir, "args")
-		r := oci.NewRuntimeVMWithHandler(&crioconfig.RuntimeHandler{
-			RuntimePath: writeFakeShim(dir, argsFile),
-		})
+		r, argsFile := runtimeWithFakeShim()
 
 		Expect(r.DeleteContainer(context.Background(), c)).To(Succeed())
 		Expect(argsFile).NotTo(BeAnExistingFile())
 	})
 
 	It("should clean up a restored container whose shim is already dead", func() {
-		// A failed reconnection while restoring marks the container stopped and
-		// the shim dead. No wait goroutine watches a restored container, so the
-		// removal is the last chance to release what the dead shim left behind.
+		// No wait goroutine watches a restored container, and its status refresh
+		// may have returned early because it was already stopped. The pid file is
+		// the evidence that the shim died, so the removal has to release what it
+		// left behind.
 		c := newTestContainerWithState(&oci.ContainerState{
 			Status:   oci.ContainerStateStopped,
 			Finished: time.Now(),
 		})
+		c.SetSandbox(c.ID())
+		writeShimPID(c.BundlePath(), exitedProcessPID())
 
-		dir := GinkgoT().TempDir()
-		argsFile := filepath.Join(dir, "args")
-		r := oci.NewRuntimeVMWithHandler(&crioconfig.RuntimeHandler{
-			RuntimePath: writeFakeShim(dir, argsFile),
-		})
-		r.MarkShimDead()
+		r, argsFile := runtimeWithFakeShim()
 
 		Expect(r.DeleteContainer(context.Background(), c)).To(Succeed())
 		Expect(waitForShimArgs(argsFile)).To(ContainSubstring("-id " + c.ID()))
@@ -116,6 +175,8 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
 		c.SetState(&oci.ContainerState{Status: oci.ContainerStateRunning})
+		c.SetSandbox(c.ID())
+		writeShimPID(bundleDir, exitedProcessPID())
 
 		dir := GinkgoT().TempDir()
 		argsFile := filepath.Join(dir, "args")
@@ -123,7 +184,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 			&crioconfig.RuntimeHandler{RuntimePath: writeFakeShim(dir, argsFile, "sleep 0.2")},
 			c.ID(), &fakeTaskService{},
 		)
-		r.MarkShimDead()
+		r.MarkShimUnreachable()
 
 		// The caller deletes the container storage, and with it the bundle the
 		// shim delete command runs from, as soon as this returns.
@@ -158,6 +219,8 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
 			Status: oci.ContainerStateRunning,
 		})
+		c.SetSandbox(c.ID())
+		writeShimPID(c.BundlePath(), exitedProcessPID())
 
 		dir := GinkgoT().TempDir()
 		argsFile := filepath.Join(dir, "args")
@@ -166,7 +229,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 			&crioconfig.RuntimeHandler{RuntimePath: writeFakeShim(dir, argsFile)},
 			c.ID(), &fakeTaskService{shutdownErr: ttrpc.ErrClosed},
 		)
-		r.MarkShimDead()
+		r.MarkShimUnreachable()
 
 		Expect(r.DeleteContainer(context.Background(), c)).To(Succeed())
 		Expect(waitForShimArgs(argsFile)).To(ContainSubstring("-id " + c.ID()))
@@ -217,6 +280,8 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 			Status:   oci.ContainerStateStopped,
 			Finished: time.Now(),
 		})
+		c.SetSandbox(c.ID())
+		writeShimPID(c.BundlePath(), exitedProcessPID())
 
 		dir := GinkgoT().TempDir()
 		argsFile := filepath.Join(dir, "args")
@@ -242,6 +307,8 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
 			Status: oci.ContainerStateRunning,
 		})
+		c.SetSandbox(c.ID())
+		writeShimPID(c.BundlePath(), exitedProcessPID())
 
 		dir := GinkgoT().TempDir()
 		argsFile := filepath.Join(dir, "args")
@@ -255,7 +322,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 			&crioconfig.RuntimeHandler{RuntimePath: runtimePath},
 			c.ID(), &fakeTaskService{shutdownErr: ttrpc.ErrClosed},
 		)
-		r.MarkShimDead()
+		r.MarkShimUnreachable()
 
 		Expect(r.DeleteContainer(context.Background(), c)).To(Succeed())
 		Expect(marker).To(BeAnExistingFile())
@@ -297,7 +364,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 			},
 			c.ID(), &fakeTaskService{shutdownErr: ttrpc.ErrClosed},
 		)
-		r.MarkShimDead()
+		r.MarkShimUnreachable()
 		Expect(os.RemoveAll(bundleDir)).To(Succeed())
 
 		Expect(r.DeleteContainer(context.Background(), c)).To(Succeed())
@@ -379,6 +446,8 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 			Status:   oci.ContainerStateStopped,
 			Finished: time.Now(),
 		})
+		c.SetSandbox(c.ID())
+		writeShimPID(c.BundlePath(), exitedProcessPID())
 
 		dir := GinkgoT().TempDir()
 		argsFile := filepath.Join(dir, "args")
@@ -419,6 +488,98 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		data, err = os.ReadFile(countFile)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(strings.Fields(string(data))).To(HaveLen(2))
+	})
+
+	It("should not run the shim delete while the shim is still running", func() {
+		// After a restart the address can be missing or stale while the shim
+		// itself kept running. Starting the delete command then blocks on the
+		// bundle the live shim holds, so the shim has to clean up after itself.
+		bundleDir := GinkgoT().TempDir()
+		c := newTestContainerWithBundle(bundleDir)
+		c.SetState(&oci.ContainerState{Status: oci.ContainerStateStopped})
+		c.SetSandbox(c.ID())
+		shim := startFakeShim(c.ID())
+		writeShimPID(bundleDir, shim.Process.Pid)
+
+		r, argsFile := runtimeWithFakeShim()
+
+		Expect(r.CleanupAfterDeadShim(context.Background(), c)).To(Succeed())
+		Expect(argsFile).NotTo(BeAnExistingFile())
+	})
+
+	It("should not run the shim delete when a workload shares a running sandbox shim", func() {
+		// The workload bundle has no shim.pid at all, and the live shim runs
+		// with the sandbox id. Only the sandbox owner can be checked.
+		const sandboxID = "sandbox-id"
+
+		c, sandboxBundle := workloadWithSandboxBundles(sandboxID)
+		shim := startFakeShim(sandboxID)
+		writeShimPID(sandboxBundle, shim.Process.Pid)
+
+		// A decoy in the workload bundle proves the sandbox owner is used: a
+		// dead pid there must not trigger the cleanup.
+		writeShimPID(c.BundlePath(), exitedProcessPID())
+
+		r, argsFile := runtimeWithFakeShim()
+
+		Expect(r.CleanupAfterDeadShim(context.Background(), c)).To(Succeed())
+		Expect(argsFile).NotTo(BeAnExistingFile())
+	})
+
+	It("should run the shim delete when a workload's sandbox shim is gone", func() {
+		const sandboxID = "sandbox-id"
+
+		c, sandboxBundle := workloadWithSandboxBundles(sandboxID)
+		writeShimPID(sandboxBundle, exitedProcessPID())
+
+		r, argsFile := runtimeWithFakeShim()
+
+		Expect(r.CleanupAfterDeadShim(context.Background(), c)).To(Succeed())
+		Expect(argsFile).To(BeAnExistingFile())
+	})
+
+	It("should run the shim delete when the recorded pid belongs to another process", func() {
+		// A reused pid passes the existence check but is not the shim.
+		bundleDir := GinkgoT().TempDir()
+		c := newTestContainerWithBundle(bundleDir)
+		c.SetState(&oci.ContainerState{Status: oci.ContainerStateStopped})
+		c.SetSandbox(c.ID())
+		writeShimPID(bundleDir, os.Getpid())
+
+		r, argsFile := runtimeWithFakeShim()
+
+		Expect(r.CleanupAfterDeadShim(context.Background(), c)).To(Succeed())
+		Expect(argsFile).To(BeAnExistingFile())
+	})
+
+	It("should run the shim delete when the recorded shim is gone", func() {
+		bundleDir := GinkgoT().TempDir()
+		c := newTestContainerWithBundle(bundleDir)
+		c.SetState(&oci.ContainerState{Status: oci.ContainerStateStopped})
+		c.SetSandbox(c.ID())
+		writeShimPID(bundleDir, exitedProcessPID())
+
+		r, argsFile := runtimeWithFakeShim()
+
+		Expect(r.CleanupAfterDeadShim(context.Background(), c)).To(Succeed())
+		Expect(argsFile).To(BeAnExistingFile())
+	})
+
+	It("should not run the shim delete when the shim state cannot be determined", func() {
+		// An unreadable or invalid pid does not establish that the shim died.
+		// The cleanup is skipped so the removal cannot block on a live shim.
+		bundleDir := GinkgoT().TempDir()
+		c := newTestContainerWithBundle(bundleDir)
+		c.SetState(&oci.ContainerState{Status: oci.ContainerStateStopped})
+		c.SetSandbox(c.ID())
+		Expect(os.WriteFile(
+			filepath.Join(bundleDir, "shim.pid"), []byte("not-a-pid"), 0o644,
+		)).To(Succeed())
+
+		r, argsFile := runtimeWithFakeShim()
+
+		Expect(r.CleanupAfterDeadShim(context.Background(), c)).To(Succeed())
+		Expect(argsFile).NotTo(BeAnExistingFile())
 	})
 
 	It("should not run the shim delete when the runtime state is gone", func() {

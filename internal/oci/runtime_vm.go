@@ -69,9 +69,9 @@ type runtimeVM struct {
 
 	// This runtime serves a single container, so only one shim cleanup can be
 	// in flight and only this container can be deleted.
-	shimCleanup *shimCleanupAttempt
-	shimDead    bool
-	deleting    bool
+	shimCleanup     *shimCleanupAttempt
+	shimUnreachable bool
+	deleting        bool
 }
 
 // shimCleanupAttempt tracks a cleanup after a dead shim, so that concurrent
@@ -1029,14 +1029,11 @@ func (r *runtimeVM) deleteContainer(ctx context.Context, c *Container, force boo
 		if c.state.Status == ContainerStateStopped {
 			// Already stopped and unknown to this runtime: either a previous
 			// deletion removed the runtime state, or the container comes from a
-			// restored state. The shim may still be running in the latter case,
-			// and deleting through it can block, so leave it to its own cleanup.
-			// If the shim was already observed dead, nothing else will release
-			// what it left behind.
-			if r.isShimDead() {
-				if err := r.cleanupAfterDeadShim(ctx, c); err != nil {
-					log.Warnf(ctx, "Clean up after dead shim for container %s: %v", c.ID(), err)
-				}
+			// restored state. Nothing else will release what a dead shim left
+			// behind, so let the liveness check decide whether the shim delete
+			// command still has to run.
+			if err := r.cleanupAfterDeadShim(ctx, c); err != nil {
+				log.Warnf(ctx, "Clean up after dead shim for container %s: %v", c.ID(), err)
 			}
 
 			return nil
@@ -1053,10 +1050,10 @@ func (r *runtimeVM) deleteContainer(ctx context.Context, c *Container, force boo
 		}
 	}
 
-	shimDead := r.isShimDead()
+	shimUnreachable := r.isShimUnreachable()
 
-	// There is nothing to delete through a dead shim.
-	if !shimDead && r.task != nil {
+	// There is nothing to delete through an unreachable shim.
+	if !shimUnreachable && r.task != nil {
 		// An ordinary deletion follows the request's cancellation, while a forced
 		// cleanup has to survive it. Both are bounded, so that a shim which is
 		// connected but does not answer cannot hold the deletion open.
@@ -1094,7 +1091,7 @@ func (r *runtimeVM) deleteContainer(ctx context.Context, c *Container, force boo
 	// The connection is closed on purpose from here on.
 	r.closeForDeletion()
 
-	if shimDead {
+	if shimUnreachable {
 		// Release what the dead shim left behind. The wait or the status update
 		// may have tried already, so this is a retry. The removal must not fail
 		// because of it: the command fails when the shim cleaned up before it
@@ -1150,23 +1147,125 @@ func (r *runtimeVM) markStoppedByDeadShim(c *Container) {
 
 	c.state.Status = ContainerStateStopped
 
-	r.markShimDead()
+	r.markShimUnreachable()
 }
 
-// markShimDead records that the container's shim was observed gone.
-func (r *runtimeVM) markShimDead() {
+// markShimUnreachable records that the shim connection is gone, so deletion
+// does not try to use it.
+func (r *runtimeVM) markShimUnreachable() {
 	r.Lock()
 	defer r.Unlock()
 
-	r.shimDead = true
+	r.shimUnreachable = true
 }
 
-// isShimDead reports whether the container's shim was observed gone.
-func (r *runtimeVM) isShimDead() bool {
+// isShimUnreachable reports whether the shim connection is gone.
+func (r *runtimeVM) isShimUnreachable() bool {
 	r.Lock()
 	defer r.Unlock()
 
-	return r.shimDead
+	return r.shimUnreachable
+}
+
+// shimState is the result of checking the shim process which serves a
+// container.
+type shimState int
+
+const (
+	// shimGone means the shim which served the container is not running.
+	shimGone shimState = iota
+	// shimRunning means the shim which served the container is still running.
+	shimRunning
+	// shimUnknown means the shim's state cannot be determined.
+	shimUnknown
+)
+
+// shimOwner returns the id and bundle of the container whose shim serves c.
+// A workload container in a kata pod reuses its sandbox's shim: kata's
+// StartShim returns the existing sandbox address before writing a pid file, so
+// only the sandbox bundle has one, and the shim runs with the sandbox id. The
+// bundles are siblings under the container run directory
+// (<runroot>/overlay-containers/<id>/userdata).
+func shimOwner(c *Container) (ownerID, bundlePath string) {
+	ownerID = c.ID()
+	bundlePath = c.BundlePath()
+
+	if sandboxID := c.Sandbox(); sandboxID != "" && sandboxID != ownerID {
+		ownerID = sandboxID
+		bundlePath = filepath.Join(
+			filepath.Dir(filepath.Dir(bundlePath)),
+			sandboxID,
+			filepath.Base(bundlePath),
+		)
+	}
+
+	return ownerID, bundlePath
+}
+
+// shimProcessState reports whether the shim serving the container is running.
+// A running shim performs its own cleanup, and starting the delete command
+// while it holds the bundle blocks until the command times out. The pid file
+// is written once by kata's StartShim (containerd-shim-kata-v2/service.go) for
+// the daemon it forks, and is not removed when the shim exits.
+func shimProcessState(c *Container) (shimState, error) {
+	ownerID, bundlePath := shimOwner(c)
+
+	data, err := os.ReadFile(filepath.Join(bundlePath, "shim.pid"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			// No pid file is not evidence that the shim died: a workload
+			// container never has one of its own, and the sandbox bundle may
+			// be gone already.
+			return shimUnknown, nil
+		}
+
+		return shimUnknown, err
+	}
+
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 0 {
+		return shimUnknown, fmt.Errorf("invalid shim pid %q", strings.TrimSpace(string(data)))
+	}
+
+	if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+		if errors.Is(err, syscall.ESRCH) {
+			return shimGone, nil
+		}
+
+		return shimUnknown, err
+	}
+
+	// The pid alone is not enough: it can be reused by another process, and it
+	// stays valid for a zombie. Require the owner's id in the arguments, which
+	// are absent for a zombie.
+	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return shimGone, nil
+		}
+
+		return shimUnknown, err
+	}
+
+	if cmdlineHasContainerID(cmdline, ownerID) {
+		return shimRunning, nil
+	}
+
+	return shimGone, nil
+}
+
+// cmdlineHasContainerID reports whether the NUL separated arguments contain
+// the shim's "-id <containerID>" pair.
+func cmdlineHasContainerID(cmdline []byte, ctrID string) bool {
+	args := strings.Split(string(cmdline), "\x00")
+
+	for i := 0; i+1 < len(args); i++ {
+		if (args[i] == "-id" || args[i] == "--id") && args[i+1] == ctrID {
+			return true
+		}
+	}
+
+	return false
 }
 
 // shimArgs returns the arguments of a shim binary command.
@@ -1259,6 +1358,37 @@ func (r *runtimeVM) runShimDelete(ctx context.Context, c *Container) error {
 
 			return nil
 		}
+	}
+
+	// Only run the delete command when the shim is known to be gone. A running
+	// shim cleans up after itself, and the command would block on the bundle
+	// until it times out. When the state cannot be determined, skipping keeps
+	// the removal from blocking the CRI call; the cleanup is best effort.
+	state, err := shimProcessState(c)
+	if err != nil {
+		log.Warnf(
+			ctx,
+			"Cannot determine whether the shim for container %s is running, skipping shim cleanup: %v",
+			c.ID(),
+			err,
+		)
+
+		return nil
+	}
+
+	switch state {
+	case shimRunning:
+		log.Debugf(ctx, "Shim for container %s is still running, skipping shim cleanup", c.ID())
+
+		return nil
+	case shimUnknown:
+		log.Debugf(
+			ctx,
+			"Cannot determine the shim state for container %s, skipping shim cleanup",
+			c.ID(),
+		)
+
+		return nil
 	}
 
 	// Detach from the caller's cancellation: the command may outlive the request.
