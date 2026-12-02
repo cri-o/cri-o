@@ -23,6 +23,24 @@ var _ = t.Describe("ContainerRemove", func() {
 
 	AfterEach(afterEach)
 
+	t.Describe("DeleteOrphanedImageVolumes", func() {
+		It("should only delete image volumes of unknown containers", func() {
+			// Given
+			addContainerAndSandbox()
+			runtimeServerMock.EXPECT().DeleteContainer(gomock.Any(), "orphan").
+				Return(nil)
+
+			// When
+			sut.DeleteOrphanedImageVolumes(context.Background(), map[string]string{
+				"volume": testContainer.ID(),
+				"orphan": "unknown",
+			})
+
+			// Then
+			// Only the expected call happened, which the mock controller verifies.
+		})
+	})
+
 	t.Describe("ContainerRemove", func() {
 		It("should succeed", func() {
 			// Given

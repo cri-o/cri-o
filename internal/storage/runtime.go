@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -97,14 +98,30 @@ type RuntimeServer interface {
 		privileged bool,
 	) (ContainerInfo, error)
 	// DeleteContainer deletes a container, unmounting it first if need be.
+	// Image volumes created for the container get deleted as well.
 	DeleteContainer(ctx context.Context, idOrName string) error
+
+	// CreateImageVolume mounts the image read-only by using the provided ID
+	// mappings and mount label, and returns the location of the mount. The
+	// image volume belongs to the container referenced by containerID and
+	// gets unmounted and deleted together with it. The root directory of
+	// the mount is owned by the root of the ID mappings, independent of its
+	// owner in the image.
+	// Pointer arguments can be nil. All other arguments are required.
+	CreateImageVolume(
+		podName, podID, containerID string,
+		imageID StorageImageID,
+		idMappingsOptions *storage.IDMappingOptions,
+		mountLabel string,
+	) (string, error)
 
 	// StartContainer makes sure a container's filesystem is mounted, and
 	// returns the location of its root filesystem, which is not guaranteed
 	// by lower-level drivers to never change.
 	StartContainer(idOrName string) (string, error)
-	// StopContainer attempts to unmount a container's root filesystem,
-	// freeing up any kernel resources which may be limited.
+	// StopContainer attempts to unmount a container's root filesystem and
+	// its image volumes, freeing up any kernel resources which may be
+	// limited.
 	StopContainer(ctx context.Context, idOrName string) error
 
 	// GetWorkDir returns the path of a nonvolatile directory on the
@@ -148,6 +165,10 @@ type RuntimeContainerMetadata struct {
 	// Pod is true if this is the pod's infrastructure container.
 	Pod        bool `json:"pod,omitempty"`        // Applicable to both PodSandboxes and Containers
 	Privileged bool `json:"privileged,omitempty"` // Applicable to both PodSandboxes and Containers
+	// ImageVolumeOf is the ID of the container using this container as an
+	// image volume. Image volumes are neither pod sandboxes nor containers
+	// from the CRI point of view.
+	ImageVolumeOf string `json:"image-volume-of,omitempty"`
 }
 
 // SetMountLabel updates the mount label held by a RuntimeContainerMetadata
@@ -519,6 +540,25 @@ func (r *runtimeService) DeleteContainer(ctx context.Context, idOrName string) e
 		return err
 	}
 
+	// Delete the image volumes first, so that a failure can be retried by
+	// deleting the container again.
+	volumes, err := r.imageVolumes(container.ID)
+	if err != nil {
+		return fmt.Errorf("get image volumes of container %s: %w", container.ID, err)
+	}
+
+	// The names of the remaining image volumes have to stay consecutive if
+	// the deletion fails.
+	for _, volume := range slices.Backward(volumes) {
+		if err := r.deleteContainer(ctx, volume); err != nil {
+			return fmt.Errorf("delete image volume %s: %w", volume.ID, err)
+		}
+	}
+
+	return r.deleteContainer(ctx, container)
+}
+
+func (r *runtimeService) deleteContainer(ctx context.Context, container *storage.Container) error {
 	layer, err := r.storageImageServer.GetStore().Layer(container.LayerID)
 	if err != nil {
 		log.Debugf(ctx, "Failed to retrieve layer %q: %v", container.LayerID, err)
@@ -614,6 +654,8 @@ func (r *runtimeService) StopContainer(ctx context.Context, idOrName string) err
 
 		return err
 	}
+
+	r.unmountImageVolumes(ctx, container.ID)
 
 	if _, err := r.storageImageServer.GetStore().Unmount(container.ID, true); err != nil {
 		if errors.Is(err, storage.ErrLayerUnknown) {

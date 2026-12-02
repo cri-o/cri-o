@@ -32,6 +32,11 @@ func MonitorStreamingURL(
 	return monitorStreamingURL(ctx, enabled, runtimeHandler, request, target, serve)
 }
 
+// DeleteOrphanedImageVolumes deletes the image volumes of unknown containers.
+func (s *Server) DeleteOrphanedImageVolumes(ctx context.Context, imageVolumes map[string]string) {
+	s.deleteOrphanedImageVolumes(ctx, imageVolumes)
+}
+
 // SecurityProfiles returns the store of the security profiles.
 func (s *Server) SecurityProfiles() *securityprofile.Store {
 	return s.securityProfiles

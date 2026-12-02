@@ -254,6 +254,21 @@ func (mr *MockRuntimeServerMockRecorder) CreateContainer(systemContext, podName,
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateContainer", reflect.TypeOf((*MockRuntimeServer)(nil).CreateContainer), systemContext, podName, podID, userRequestedImage, imageID, containerName, containerID, metadataName, attempt, idMappingsOptions, labelOptions, privileged)
 }
 
+// CreateImageVolume mocks base method.
+func (m *MockRuntimeServer) CreateImageVolume(podName, podID, containerID string, imageID storage.StorageImageID, idMappingsOptions *storage0.IDMappingOptions, mountLabel string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateImageVolume", podName, podID, containerID, imageID, idMappingsOptions, mountLabel)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateImageVolume indicates an expected call of CreateImageVolume.
+func (mr *MockRuntimeServerMockRecorder) CreateImageVolume(podName, podID, containerID, imageID, idMappingsOptions, mountLabel any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateImageVolume", reflect.TypeOf((*MockRuntimeServer)(nil).CreateImageVolume), podName, podID, containerID, imageID, idMappingsOptions, mountLabel)
+}
+
 // CreatePodSandbox mocks base method.
 func (m *MockRuntimeServer) CreatePodSandbox(systemContext *types.SystemContext, podName, podID string, pauseImage storage.RegistryImageReference, imageAuthFile, containerName, metadataName, uid, namespace string, attempt uint32, idMappingsOptions *storage0.IDMappingOptions, labelOptions []string, privileged bool) (storage.ContainerInfo, error) {
 	m.ctrl.T.Helper()

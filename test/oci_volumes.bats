@@ -16,10 +16,6 @@ CONTAINER_PATH=/volume
 IMAGE=quay.io/crio/artifact:v1
 
 @test "OCI image volume mount lifecycle" {
-	if [[ "$TEST_USERNS" == "1" ]]; then
-		skip "test fails in a user namespace"
-	fi
-
 	start_crio
 
 	# Prepull the artifact
@@ -113,10 +109,6 @@ IMAGE=quay.io/crio/artifact:v1
 }
 
 @test "OCI image volume mount with sub path" {
-	if [[ "$TEST_USERNS" == "1" ]]; then
-		skip "test fails in a user namespace"
-	fi
-
 	start_crio
 
 	# Prepull the artifact
@@ -140,10 +132,6 @@ IMAGE=quay.io/crio/artifact:v1
 }
 
 @test "OCI image volume mount with invalid sub path" {
-	if [[ "$TEST_USERNS" == "1" ]]; then
-		skip "test fails in a user namespace"
-	fi
-
 	start_crio
 
 	# Prepull the artifact
@@ -155,6 +143,12 @@ IMAGE=quay.io/crio/artifact:v1
 			host_path: "",
 			container_path: $CONTAINER_PATH,
 			image: { image: $IMAGE, user_specified_image: $IMAGE },
+			image_sub_path: "dir",
+			readonly: true
+		}, {
+			host_path: "",
+			container_path: ($CONTAINER_PATH + "-invalid"),
+			image: { image: $IMAGE, user_specified_image: $IMAGE },
 			image_sub_path: "foo-bar",
 			readonly: true
 		}]' \
@@ -162,4 +156,70 @@ IMAGE=quay.io/crio/artifact:v1
 
 	run ! crictl run "$TESTDIR/container.json" "$TESTDATA/sandbox_config.json"
 	grep -q "ImageVolumeMountFailed: sub path .* does not exist in image volume" "$CRIO_LOG"
+
+	# The mount of the valid sub path has to be cleaned up
+	run ! grep "$TESTDIR.*/subpath" /proc/self/mountinfo
+}
+
+@test "OCI image volume mount in a user namespace" {
+	start_crio
+
+	# Prepull the artifact
+	crictl_pull "$IMAGE"
+
+	jq '.linux.security_context.namespace_options.userns_options = {
+		mode: 0,
+		uids: [{ container_id: 0, host_id: 100000, length: 100000 }],
+		gids: [{ container_id: 0, host_id: 200000, length: 100000 }]
+	}' "$TESTDATA"/sandbox_config.json > "$TESTDIR"/sandbox.json
+
+	# Set mounts in the same way as the kubelet would do, which means that the
+	# ID mappings of the pod are part of each mount.
+	jq --arg IMAGE "$IMAGE" --arg CONTAINER_PATH "$CONTAINER_PATH" \
+		'.mounts = [{
+			host_path: "",
+			container_path: $CONTAINER_PATH,
+			image: { image: $IMAGE, user_specified_image: $IMAGE },
+			readonly: true,
+			uidMappings: [{ container_id: 0, host_id: 100000, length: 100000 }],
+			gidMappings: [{ container_id: 0, host_id: 200000, length: 100000 }]
+		}, {
+			host_path: "",
+			container_path: ($CONTAINER_PATH + "-sub-path"),
+			image: { image: $IMAGE, user_specified_image: $IMAGE },
+			image_sub_path: "dir",
+			readonly: true,
+			uidMappings: [{ container_id: 0, host_id: 100000, length: 100000 }],
+			gidMappings: [{ container_id: 0, host_id: 200000, length: 100000 }]
+		}]' \
+		"$TESTDATA"/container_sleep.json > "$TESTDIR/container.json"
+
+	CTR_ID=$(crictl run "$TESTDIR/container.json" "$TESTDIR/sandbox.json")
+
+	# Assert mount availability
+	[[ $(crictl exec "$CTR_ID" cat "$CONTAINER_PATH/dir/file") == 1 ]]
+	[[ $(crictl exec "$CTR_ID" cat "$CONTAINER_PATH/file") == 2 ]]
+	[[ $(crictl exec "$CTR_ID" cat "$CONTAINER_PATH-sub-path/file") == 1 ]]
+
+	# The image content is owned by 1000:100, which has to be the case within
+	# the user namespace as well.
+	[[ $(crictl exec "$CTR_ID" stat -c %u:%g "$CONTAINER_PATH/file") == "1000:100" ]]
+	[[ $(crictl exec "$CTR_ID" stat -c %u:%g "$CONTAINER_PATH-sub-path/file") == "1000:100" ]]
+
+	# The mount is read-only and does not allow executing anything
+	run ! crictl exec --sync "$CTR_ID" touch "$CONTAINER_PATH/new-file"
+	crictl exec "$CTR_ID" grep " $CONTAINER_PATH " /proc/self/mountinfo | grep -q "ro,nosuid,nodev,noexec"
+
+	# The image volume survives a restart
+	restart_crio
+	[[ $(crictl exec "$CTR_ID" cat "$CONTAINER_PATH/file") == 2 ]]
+
+	# Image removal should be blocked
+	run ! crictl rmi $IMAGE
+
+	# Remove the container
+	crictl rm -f "$CTR_ID"
+
+	# Image removal should work now
+	crictl rmi $IMAGE
 }

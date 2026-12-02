@@ -255,6 +255,17 @@ func (r *runtimePulledRuntimeService) DeleteContainer(ctx context.Context, idOrN
 	return r.runtimeServiceOCI.DeleteContainer(ctx, idOrName)
 }
 
+func (r *runtimePulledRuntimeService) CreateImageVolume(
+	podName, podID, containerID string,
+	imageID StorageImageID,
+	idMappingsOptions *storage.IDMappingOptions,
+	mountLabel string,
+) (string, error) {
+	return r.runtimeServiceOCI.CreateImageVolume(
+		podName, podID, containerID, imageID, idMappingsOptions, mountLabel,
+	)
+}
+
 func (r *runtimePulledRuntimeService) SetContainerMetadata(
 	idOrName string,
 	metadata *RuntimeContainerMetadata,

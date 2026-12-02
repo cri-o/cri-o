@@ -20,6 +20,11 @@ type safeMountInfo struct {
 
 // Close releases the resources allocated with the safe mount info.
 func (s *safeMountInfo) Close() {
+	// Image volumes without a sub path have no safe mount.
+	if s == nil {
+		return
+	}
+
 	_ = unix.Unmount( //nolint:errcheck // best effort cleanup
 		s.mountPoint,
 		unix.MNT_DETACH,

@@ -172,6 +172,7 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 
 	pods := map[string]*storage.RuntimeContainerMetadata{}
 	podContainers := map[string]*storage.RuntimeContainerMetadata{}
+	imageVolumes := map[string]string{}
 	names := map[string][]string{}
 	deletedPods := map[string]*sandbox.Sandbox{}
 
@@ -203,6 +204,13 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 				"Container %s determined to not be a CRI-O container or sandbox",
 				containers[i].ID,
 			)
+
+			continue
+		}
+
+		// Image volumes are no containers to restore, they belong to one.
+		if metadata.ImageVolumeOf != "" {
+			imageVolumes[containers[i].ID] = metadata.ImageVolumeOf
 
 			continue
 		}
@@ -317,6 +325,8 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 		}
 	}
 
+	s.deleteOrphanedImageVolumes(ctx, imageVolumes)
+
 	// Cleanup any potential stale network resources not associated to any
 	// pod known to us using CNI GC
 	err = s.networkGC(context.Background(), knownPods)
@@ -370,6 +380,29 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 	}
 
 	return imagesOfDeletedContainers
+}
+
+// deleteOrphanedImageVolumes deletes the image volumes of containers which
+// are not known to the server. The image volumes map their ID to the ID of the
+// container they belong to. Image volumes usually get deleted together with
+// their container, which is not the case if it could not be restored.
+func (s *Server) deleteOrphanedImageVolumes(ctx context.Context, imageVolumes map[string]string) {
+	for volumeID, containerID := range imageVolumes {
+		if s.GetContainer(ctx, containerID) != nil {
+			continue
+		}
+
+		log.Warnf(ctx, "Deleting image volume %s of unknown container %s", volumeID, containerID)
+
+		runtimeSvc, err := s.StorageRuntimeServer(nil)
+		if err == nil {
+			err = runtimeSvc.DeleteContainer(ctx, volumeID)
+		}
+
+		if err != nil {
+			log.Warnf(ctx, "Unable to delete image volume %s: %v", volumeID, err)
+		}
+	}
 }
 
 // Shutdown attempts to shut down the server's storage cleanly.

@@ -132,6 +132,40 @@ var _ = t.Describe("Server", func() {
 			Expect(server).NotTo(BeNil())
 		})
 
+		It("should delete image volumes of unknown containers on restore", func() {
+			// Given
+			const volumeID = "1111111111111111111111111111111111111111111111111111111111111111"
+
+			graphroot := t.MustTempDir("graphroot")
+			gomock.InOrder(
+				cniPluginMock.EXPECT().StatusWithContext(gomock.Any()).Return(nil),
+				libMock.EXPECT().GetData().Times(2).Return(serverConfig),
+				libMock.EXPECT().GetStore().Return(storeMock, nil),
+				libMock.EXPECT().GetData().Return(serverConfig),
+				storeMock.EXPECT().GraphRoot().Return(graphroot),
+				storeMock.EXPECT().Containers().
+					Return([]cstorage.Container{{ID: volumeID}}, nil),
+				storeMock.EXPECT().Metadata(volumeID).
+					Return(`{"pod-name": "name", "pod-id": "id", "image-volume-of": "unknown"}`, nil),
+				storeMock.EXPECT().Container(volumeID).
+					Return(&cstorage.Container{ID: volumeID}, nil),
+				storeMock.EXPECT().Container(volumeID+"-image-volume-0").
+					Return(nil, cstorage.ErrContainerUnknown),
+				storeMock.EXPECT().Layer("").Return(nil, nil),
+				storeMock.EXPECT().DeleteContainer(volumeID).Return(nil),
+				cniPluginMock.EXPECT().GC(gomock.Any(), gomock.Len(0)).
+					Return(nil),
+			)
+			Expect(serverConfig.SetCNIPlugin(cniPluginMock)).To(Succeed())
+
+			// When
+			server, err := server.New(context.Background(), libMock)
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+			Expect(server).NotTo(BeNil())
+		})
+
 		It("should fail when provided config is nil", func() {
 			// Given
 			// When
