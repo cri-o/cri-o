@@ -374,12 +374,13 @@ func (c *Container) FromDisk() error {
 		)
 	}
 
-	// A nonterminal container must not carry an exit state: older versions
-	// cached the placeholder values of a running task, which would be reported
-	// as a successful exit when its shim later dies.
-	if tmpState.Status != ContainerStateStopped {
+	// A container which is not stopped cannot have an exit code. Older versions
+	// cached the placeholder exit status of a running task (a zero), which would
+	// be reported as a successful exit when its shim later dies. Keep the finish
+	// time: the OCI stop loop records a fallback before the stopped status is
+	// persisted, and CRI only reports it once the container is stopped.
+	if tmpState.Status != ContainerStateStopped && tmpState.ExitCode != nil {
 		tmpState.ExitCode = nil
-		tmpState.Finished = time.Time{}
 	}
 
 	c.state = tmpState

@@ -249,12 +249,12 @@ function teardown() {
 	output=$(crictl inspect -o table "$ctr_id")
 	[[ "${output}" == *"CONTAINER_RUNNING"* ]]
 
-	# Kill the shims, as a crash or the OOM killer would. The pids have to be
-	# word split, so they are passed unquoted.
-	shim_pids=$(ps --no-headers -C containerd-shim-kata-v2 -o pid=)
-	[ -n "$shim_pids" ]
-	# shellcheck disable=SC2086
-	kill -9 $shim_pids
+	# Kill the shim of this pod, as a crash or the OOM killer would. Read the
+	# pid from the sandbox bundle, so that tests running in parallel do not
+	# kill each other's shims.
+	shim_pid_file=$(find "$TESTDIR" -type f -name shim.pid -print -quit)
+	[ -n "$shim_pid_file" ]
+	kill -9 "$(cat "$shim_pid_file")"
 
 	# No shim is left to report the exit status, so CRI-O uses 255.
 	EXPECTED_EXIT_STATUS=255 wait_until_exit "$ctr_id"
@@ -283,12 +283,13 @@ function teardown() {
 
 	stop_crio_no_clean ""
 
-	# Kill the shims while CRI-O is down, as a crash or the OOM killer would,
-	# and remove the address files so that the restore cannot reconnect.
-	shim_pids=$(ps --no-headers -C containerd-shim-kata-v2 -o pid=)
-	[ -n "$shim_pids" ]
-	# shellcheck disable=SC2086
-	kill -9 $shim_pids
+	# Kill the shim of this pod while CRI-O is down, as a crash or the OOM
+	# killer would, and remove the address files so that the restore cannot
+	# reconnect. Read the pid from the sandbox bundle, so that tests running in
+	# parallel do not kill each other's shims.
+	shim_pid_file=$(find "$TESTDIR" -type f -name shim.pid -print -quit)
+	[ -n "$shim_pid_file" ]
+	kill -9 "$(cat "$shim_pid_file")"
 	find "$TESTDIR"/ -name address -exec rm \{\} \;
 
 	start_crio_no_setup

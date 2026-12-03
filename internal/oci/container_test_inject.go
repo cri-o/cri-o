@@ -119,6 +119,11 @@ func (r RuntimeVM) SetClient(cl *ttrpc.Client) {
 	r.client = cl
 }
 
+// SetExitsPath sets the directory where exit marker files are written.
+func (r RuntimeVM) SetExitsPath(path string) {
+	r.exitsPath = path
+}
+
 // AddContainer registers a container in the runtime without any container IO.
 func (r RuntimeVM) AddContainer(ctrID string) {
 	r.Lock()

@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 
 	"github.com/cri-o/cri-o/internal/oci"
@@ -38,6 +39,21 @@ type fakeTaskService struct {
 	stateErr       error
 	stateCtx       context.Context
 	stateBlock     bool
+	startErr       error
+	waitResp       *task.WaitResponse
+	waitErr        error
+}
+
+func (f *fakeTaskService) Start(
+	_ context.Context, _ *task.StartRequest,
+) (*task.StartResponse, error) {
+	return &task.StartResponse{Pid: uint32(os.Getpid())}, f.startErr
+}
+
+func (f *fakeTaskService) Wait(
+	_ context.Context, _ *task.WaitRequest,
+) (*task.WaitResponse, error) {
+	return f.waitResp, f.waitErr
 }
 
 func (f *fakeTaskService) Kill(ctx context.Context, _ *task.KillRequest) (*emptypb.Empty, error) {
@@ -589,5 +605,38 @@ var _ = t.Describe("RuntimeVM exec eligibility", func() {
 		var unknown *oci.ErrContainerStateUnknown
 		Expect(errors.As(err, &unknown)).To(BeTrue())
 		Expect(err.Error()).To(ContainSubstring("is not connected"))
+	})
+})
+
+var _ = t.Describe("RuntimeVM StartContainer exit", func() {
+	It("should record the exit of the waited container before refreshing its status", func() {
+		exitedAt := time.Now().Add(-time.Minute)
+
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateRunning,
+		})
+		svc := &fakeTaskService{
+			waitResp: &task.WaitResponse{
+				ExitStatus: 42,
+				ExitedAt:   timestamppb.New(exitedAt),
+			},
+			// The status refresh after the exit fails, for example because a
+			// sibling create holds the shim's lock past the deadline.
+			stateErr: errors.New("state refresh unavailable"),
+		}
+		r := runtimeWithTaskService(&crioconfig.RuntimeHandler{}, c.ID(), svc)
+		r.SetExitsPath(GinkgoT().TempDir())
+
+		Expect(r.StartContainer(context.Background(), c)).To(Succeed())
+
+		// The wait already confirmed the exit, so a failed refresh must not
+		// leave CRI reporting the container as running.
+		Eventually(func() string {
+			return string(c.State().Status)
+		}).Should(Equal(string(oci.ContainerStateStopped)))
+
+		Expect(c.State().ExitCode).ToNot(BeNil())
+		Expect(*c.State().ExitCode).To(Equal(int32(42)))
+		Expect(c.State().Finished.Equal(exitedAt)).To(BeTrue())
 	})
 })

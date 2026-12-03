@@ -485,7 +485,7 @@ func (r *runtimeVM) StartContainer(ctx context.Context, c *Container) error {
 	// Spawn a goroutine waiting for the container to terminate. Once it
 	// happens, the container status is retrieved to be updated.
 	go func() {
-		exitCode, err := r.wait(c.ID(), "")
+		resp, err := r.wait(c.ID(), "")
 		// A closed connection means the shim is gone.
 		shimGone := errors.Is(err, errShimClosed)
 		if err != nil && !shimGone {
@@ -510,9 +510,19 @@ func (r *runtimeVM) StartContainer(ctx context.Context, c *Container) error {
 			// Nothing else will record the exit of a container whose shim died.
 			r.markStoppedByDeadShim(c)
 		} else {
-			// Keep the exit code the wait reported: the shim can be gone before
-			// the status is refreshed below.
+			// The wait already confirmed the exit. Record it before the status
+			// refresh below: the refresh can time out, for example while a
+			// sibling create holds the shim's lock, and CRI must not keep
+			// reporting the exited container as running.
+			c.state.Status = ContainerStateStopped
+			exitCode := int32(resp.GetExitStatus())
 			c.state.ExitCode = &exitCode
+
+			if exitedAt := resp.GetExitedAt(); exitedAt != nil {
+				c.state.Finished = exitedAt.AsTime()
+			} else {
+				c.state.Finished = time.Now()
+			}
 		}
 
 		// create a file on the exitsDir so that cri-o server can detect it
@@ -800,10 +810,16 @@ func (r *runtimeVM) execContainerCommon(
 
 	go func() {
 		// Wait for the process to terminate
-		exitCode, err = r.wait(c.ID(), execID)
-		if err != nil {
-			execCh <- err
+		resp, waitErr := r.wait(c.ID(), execID)
+		if waitErr != nil {
+			execCh <- waitErr
+
+			close(execCh)
+
+			return
 		}
+
+		exitCode = int32(resp.GetExitStatus())
 
 		close(execCh)
 	}()
@@ -1858,23 +1874,23 @@ func (r *runtimeVM) start(ctrID, execID string) error {
 	return nil
 }
 
-func (r *runtimeVM) wait(ctrID, execID string) (int32, error) {
+func (r *runtimeVM) wait(ctrID, execID string) (*task.WaitResponse, error) {
 	resp, err := r.task.Wait(r.ctx, &task.WaitRequest{
 		ID:     ctrID,
 		ExecID: execID,
 	})
 	if err != nil {
 		if !errors.Is(err, ttrpc.ErrClosed) {
-			return -1, shimRPCError(err)
+			return nil, shimRPCError(err)
 		}
 
 		// Keep both the sentinel and the original cause. A closed connection can
 		// also come from a deliberate deletion, so it does not by itself prove
 		// that the shim is gone.
-		return -1, fmt.Errorf("%w: %w", errShimClosed, err)
+		return nil, fmt.Errorf("%w: %w", errShimClosed, err)
 	}
 
-	return int32(resp.GetExitStatus()), nil
+	return resp, nil
 }
 
 func (r *runtimeVM) kill(ctx context.Context, ctrID, execID string, signal syscall.Signal) error {

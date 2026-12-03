@@ -3,6 +3,7 @@ package oci_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,8 +79,21 @@ func waitForShimArgs(argsFile string) string {
 // startFakeShim starts a stand-in for the shim daemon whose arguments carry
 // the owner id the liveness check looks for.
 func startFakeShim(ownerID string) *exec.Cmd {
-	shim := exec.Command("sh", "-c", "sleep 60", "-id", ownerID)
+	// Some shells replace themselves with a single `-c` command and drop the
+	// positional arguments (bash does this), which would remove the `-id
+	// <ownerID>` pair the test needs. A compound command keeps the shell.
+	shim := exec.Command("sh", "-c", "sleep 60; :", "-id", ownerID)
 	Expect(shim.Start()).To(Succeed())
+
+	// Waiting for the arguments also makes the liveness probe deterministic.
+	Eventually(func() bool {
+		data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", shim.Process.Pid))
+		if err != nil {
+			return false
+		}
+
+		return strings.Contains(string(data), "-id\x00"+ownerID)
+	}).Should(BeTrue())
 
 	DeferCleanup(func() {
 		_ = shim.Process.Kill() //nolint:errcheck // The process may have exited already.
