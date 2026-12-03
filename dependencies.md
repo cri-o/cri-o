@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Wed, 02 Dec 2026 20:58:34 UTC for commit [426d5cb][0]._
+_Generated on Thu, 03 Dec 2026 16:19:16 UTC for commit [79c3dfb][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/426d5cbc4d2a12bbcfc4edd87152abf408a36362
+[0]: https://github.com/cri-o/cri-o/commit/79c3dfbe96ab176ef31a3022aa4c9f24c462479b
 
 ## Outdated Dependencies
 
@@ -12,7 +12,7 @@ _Generated on Wed, 02 Dec 2026 20:58:34 UTC for commit [426d5cb][0]._
 | github.com/containerd/containerd/api                   | v1.10.0                            | v1.12.0                            | true   | true             |
 | github.com/containers/conmon                           | v2.0.20+incompatible               | v2.2.1+incompatible                | true   | true             |
 | github.com/coreos/go-systemd/v22                       | v22.7.0                            | v22.8.0                            | true   | true             |
-| github.com/kata-containers/kata-containers/src/runtime | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261202201744-1245200fe0f3 | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261203154839-c23d57972736 | true   | true             |
 | github.com/moby/sys/mountinfo                          | v0.7.3                             | v0.7.4                             | true   | true             |
 | github.com/moby/sys/user                               | v0.5.0                             | v0.5.1                             | true   | true             |
 | github.com/onsi/ginkgo/v2                              | v2.34.0                            | v2.35.0                            | true   | true             |
@@ -29,7 +29,7 @@ _Generated on Wed, 02 Dec 2026 20:58:34 UTC for commit [426d5cb][0]._
 | capnproto.org/go/capnp/v3                                                   | v3.1.0-alpha.2                        |                                    | false  | true             |
 | cel.dev/expr                                                                | v0.25.3                               | v0.26.0                            | false  | true             |
 | chainguard.dev/go-grpc-kit                                                  | v0.17.17                              | v0.21.0                            | false  | true             |
-| chainguard.dev/sdk                                                          | v0.1.55                               | v0.4.28                            | false  | true             |
+| chainguard.dev/sdk                                                          | v0.1.55                               | v0.4.32                            | false  | true             |
 | cloud.google.com/go                                                         | v0.123.0                              |                                    | false  | true             |
 | cloud.google.com/go/accessapproval                                          | v1.8.8                                | v1.15.1                            | false  | true             |
 | cloud.google.com/go/accesscontextmanager                                    | v1.9.7                                | v1.17.1                            | false  | true             |
@@ -344,7 +344,7 @@ _Generated on Wed, 02 Dec 2026 20:58:34 UTC for commit [426d5cb][0]._
 | github.com/google/go-intervals                                              | v0.0.2                                |                                    | false  | true             |
 | github.com/google/gofuzz                                                    | v1.2.0                                |                                    | false  | true             |
 | github.com/google/nftables                                                  | v0.3.0                                |                                    | false  | true             |
-| github.com/google/pprof                                                     | v0.0.0-20261111200114-fac431ef4d26    | v0.0.0-20261118010117-084b33a85f63 | false  | true             |
+| github.com/google/pprof                                                     | v0.0.0-20261111200114-fac431ef4d26    | v0.0.0-20261202234627-4b15199a2382 | false  | true             |
 | github.com/google/renameio                                                  | v1.0.1                                |                                    | true   | true             |
 | github.com/google/s2a-go                                                    | v0.1.9                                | v0.1.11                            | false  | true             |
 | github.com/google/uuid                                                      | v1.6.0                                |                                    | true   | true             |
@@ -383,7 +383,7 @@ _Generated on Wed, 02 Dec 2026 20:58:34 UTC for commit [426d5cb][0]._
 | github.com/jpillora/backoff                                                 | v1.0.0                                | v1.1.0                             | false  | true             |
 | github.com/json-iterator/go                                                 | v1.1.12                               |                                    | true   | true             |
 | github.com/julienschmidt/httprouter                                         | v1.3.0                                |                                    | false  | true             |
-| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261202201744-1245200fe0f3 | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261203154839-c23d57972736 | true   | true             |
 | github.com/kelseyhightower/envconfig                                        | v1.4.0                                |                                    | false  | true             |
 | github.com/keybase/go-keychain                                              | v0.0.1                                |                                    | false  | true             |
 | github.com/kisielk/errcheck                                                 | v1.5.0                                | v1.30.0                            | false  | true             |
@@ -474,7 +474,7 @@ _Generated on Wed, 02 Dec 2026 20:58:34 UTC for commit [426d5cb][0]._
 | github.com/pelletier/go-toml/v2                                             | v2.2.3                                | v2.4.3                             | false  | true             |
 | github.com/peterbourgon/diskv/v3                                            | v3.0.1                                |                                    | false  | true             |
 | github.com/philhofer/fwd                                                    | v1.1.2                                | v1.2.1                             | false  | true             |
-| github.com/pierrec/lz4/v4                                                   | v4.1.33                               | v4.1.34                            | false  | true             |
+| github.com/pierrec/lz4/v4                                                   | v4.1.33                               | v4.1.35                            | false  | true             |
 | github.com/pkg/browser                                                      | v0.0.0-20240102092130-5ac0b6a4141c    |                                    | false  | true             |
 | github.com/pkg/errors                                                       | v0.9.1                                |                                    | false  | true             |
 | github.com/pkg/sftp                                                         | v1.13.10                              | v1.13.13                           | false  | true             |
