@@ -44,12 +44,12 @@ require (
 	github.com/moby/sys/capability v0.5.0
 	github.com/moby/sys/devices v0.1.1
 	github.com/moby/sys/mountinfo v0.7.3
-	github.com/moby/sys/user v0.5.0
+	github.com/moby/sys/user v0.5.1
 	github.com/moby/sys/userns v0.2.1
 	github.com/modelpack/model-spec v0.0.7
 	github.com/onsi/ginkgo/v2 v2.34.0
 	github.com/onsi/gomega v1.44.0
-	github.com/opencontainers/cgroups v0.1.1
+	github.com/opencontainers/cgroups v0.1.2
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/opencontainers/runtime-spec v1.3.0
