@@ -70,6 +70,26 @@ function teardown() {
 	[[ "$output" == *"imageRef: $REDIS_IMAGEREF"* ]]
 }
 
+@test "container status reports the requested repository when the image has several names" {
+	local image=quay.io/crio/fedora-crio-ci:latest
+	local other=example.com:5000/crio/fedora-crio-ci:latest
+
+	start_crio
+
+	# Add a second repository name, which sorts first in the repo digests.
+	copyimg --image-name="$image" --add-name="$other"
+	[[ "$(crictl inspecti "$image" | jq -r '.status.repoDigests[0]')" == example.com:5000/* ]]
+
+	jq '.image.image = "'"$REDIS_IMAGEID"'" | .image.user_specified_image = "'"$image"'"' \
+		"$TESTDATA"/container_config.json > "$TESTDIR"/ctr.json
+	ctr_id=$(crictl run --no-pull "$TESTDIR"/ctr.json "$TESTDATA"/sandbox_config.json)
+
+	[[ "$(crictl inspect "$ctr_id" | jq -r '.status.imageRef')" == "$REDIS_IMAGEREF" ]]
+
+	restart_crio
+	[[ "$(crictl inspect "$ctr_id" | jq -r '.status.imageRef')" == "$REDIS_IMAGEREF" ]]
+}
+
 @test "container status when created by image list canonical reference" {
 	start_crio
 
