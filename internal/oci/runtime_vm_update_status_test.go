@@ -65,7 +65,7 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
 		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateCreated
+		c.StateNoLock().Status = oci.ContainerStateCreated
 
 		r := oci.NewRuntimeVM()
 		err := r.UpdateContainerStatus(context.Background(), c)
@@ -80,7 +80,7 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
 		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateStopped
+		c.StateNoLock().Status = oci.ContainerStateStopped
 
 		r := oci.NewRuntimeVM()
 		err := r.UpdateContainerStatus(context.Background(), c)
@@ -97,7 +97,7 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 
 		c := newTestContainerWithBundle(bundleDir)
 		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateRunning
+		c.StateNoLock().Status = oci.ContainerStateRunning
 
 		r := oci.NewRuntimeVM()
 		err := r.UpdateContainerStatus(context.Background(), c)
@@ -121,9 +121,9 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 
 			c := newTestContainerWithBundle(bundleDir)
 			c.SetState(&oci.ContainerState{})
-			c.State().Status = oci.ContainerStateStopped
-			c.State().Finished = originalFinished
-			c.State().ExitCode = &originalExitCode
+			c.StateNoLock().Status = oci.ContainerStateStopped
+			c.StateNoLock().Finished = originalFinished
+			c.StateNoLock().ExitCode = &originalExitCode
 
 			r := oci.NewRuntimeVM()
 			err := r.UpdateContainerStatus(context.Background(), c)
@@ -141,7 +141,7 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 
 		c := newTestContainerWithBundle(bundleDir)
 		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateRunning
+		c.StateNoLock().Status = oci.ContainerStateRunning
 
 		r := oci.NewRuntimeVM()
 		err := r.UpdateContainerStatus(context.Background(), c)
@@ -155,7 +155,7 @@ var _ = t.Describe("RuntimeVM StopContainer after restore", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
 		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateRunning
+		c.StateNoLock().Status = oci.ContainerStateRunning
 
 		r := oci.NewRuntimeVM()
 		Expect(r.UpdateContainerStatus(context.Background(), c)).To(Succeed())
@@ -169,8 +169,8 @@ var _ = t.Describe("RuntimeVM StopContainer after restore", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
 		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateStopped
-		c.State().Finished = time.Now()
+		c.StateNoLock().Status = oci.ContainerStateStopped
+		c.StateNoLock().Finished = time.Now()
 
 		r := oci.NewRuntimeVM()
 		Expect(r.HasTask()).To(BeFalse())
@@ -183,7 +183,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer after restore", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
 		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateRunning
+		c.StateNoLock().Status = oci.ContainerStateRunning
 
 		r := oci.NewRuntimeVM()
 		Expect(r.UpdateContainerStatus(context.Background(), c)).To(Succeed())
@@ -229,7 +229,7 @@ var _ = t.Describe("RuntimeVM IsContainerAlive", func() {
 		r := oci.NewRuntimeVM()
 		c := newTestContainerWithBundle(GinkgoT().TempDir())
 		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateStopped
+		c.StateNoLock().Status = oci.ContainerStateStopped
 
 		Expect(r.HasTask()).To(BeFalse())
 
@@ -338,7 +338,7 @@ var _ = t.Describe("RuntimeVM exec eligibility", func() {
 		r := oci.NewRuntimeVM()
 		c := newTestContainerWithBundle(GinkgoT().TempDir())
 		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateStopped
+		c.StateNoLock().Status = oci.ContainerStateStopped
 
 		Expect(r.HasTask()).To(BeFalse())
 
