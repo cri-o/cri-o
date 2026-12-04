@@ -137,6 +137,11 @@ type Config struct {
 	singleConfigPath string // Path to the single config file
 	dropInConfigDir  string // Path to the drop-in config files
 
+	// reloadOverrides re-applies the settings that were given on the command
+	// line to a freshly loaded configuration, so that they keep taking
+	// precedence over the config files when the configuration gets reloaded.
+	reloadOverrides func(*Config) error
+
 	NRI           *nri.Config
 	SystemContext *types.SystemContext
 }
@@ -2813,6 +2818,13 @@ func (c *NetworkConfig) CNIManagerShutdown() {
 // SetSingleConfigPath set single config path for config.
 func (c *Config) SetSingleConfigPath(singleConfigPath string) {
 	c.singleConfigPath = singleConfigPath
+}
+
+// SetReloadOverrides registers a function that Reload calls on the
+// configuration it has just read from the config files. It is meant to apply
+// the command line flags again, which rank above the config files.
+func (c *Config) SetReloadOverrides(overrides func(*Config) error) {
+	c.reloadOverrides = overrides
 }
 
 func (c *StatsConfig) Validate() error {

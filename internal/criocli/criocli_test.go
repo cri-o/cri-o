@@ -2,6 +2,10 @@ package criocli_test
 
 import (
 	"flag"
+	"os"
+	"path/filepath"
+
+	"github.com/sirupsen/logrus"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -161,5 +165,105 @@ var _ = t.Describe("CLI Flags", func() {
 
 		// Then
 		Expect(config.RuntimeConfig.DisableHostPortMapping).To(BeTrue())
+	})
+
+	Context("configuration reload", func() {
+		var configPath string
+
+		setFlag := func(name, value string) {
+			f := &cli.StringFlag{Name: name}
+			Expect(f.Apply(flagSet)).To(Succeed())
+			Expect(flagSet.Set(name, value)).To(Succeed())
+		}
+
+		BeforeEach(func() {
+			configPath = filepath.Join(GinkgoT().TempDir(), "crio.conf")
+			Expect(os.WriteFile(configPath, []byte(`
+[crio.runtime]
+log_level = "warn"
+
+[crio.image]
+pause_image = "registry.example.com/pause:from-file"
+pause_command = "/pause-from-file"
+`), 0o600)).To(Succeed())
+
+			// Reloading validates the default runtime, which is looked up in PATH.
+			binDir := GinkgoT().TempDir()
+			Expect(os.WriteFile(filepath.Join(binDir, "crun"), []byte("#!/bin/sh\nexit 0\n"), 0o700)).To(Succeed())
+			GinkgoT().Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			level := logrus.GetLevel()
+			DeferCleanup(func() { logrus.SetLevel(level) })
+
+			app.Flags, app.Metadata, err = criocli.GetFlagsAndMetadata()
+			Expect(err).ToNot(HaveOccurred())
+
+			setFlag("config", configPath)
+		})
+
+		It("should keep the flags above the config files", func() {
+			// Given
+			setFlag("log-level", "debug")
+			setFlag("pause-image", "registry.example.com/pause:from-flag")
+
+			config, err := criocli.GetAndMergeConfigFromContext(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(config.LogLevel).To(Equal("debug"))
+			Expect(config.PauseImage).To(Equal("registry.example.com/pause:from-flag"))
+			Expect(config.PauseCommand).To(Equal("/pause-from-file"))
+
+			// When
+			err = config.Reload(ctx.Context)
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+			Expect(config.LogLevel).To(Equal("debug"))
+			Expect(config.PauseImage).To(Equal("registry.example.com/pause:from-flag"))
+		})
+
+		It("should still pick up changes of options without a flag", func() {
+			// Given
+			setFlag("log-level", "debug")
+
+			config, err := criocli.GetAndMergeConfigFromContext(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(os.WriteFile(configPath, []byte(`
+[crio.runtime]
+log_level = "warn"
+
+[crio.image]
+pause_image = "registry.example.com/pause:updated"
+pause_command = "/pause-updated"
+`), 0o600)).To(Succeed())
+
+			// When
+			err = config.Reload(ctx.Context)
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+			Expect(config.LogLevel).To(Equal("debug"))
+			Expect(config.PauseImage).To(Equal("registry.example.com/pause:updated"))
+			Expect(config.PauseCommand).To(Equal("/pause-updated"))
+		})
+
+		It("should apply the config file when no flag is set", func() {
+			// Given
+			config, err := criocli.GetAndMergeConfigFromContext(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(config.LogLevel).To(Equal("warn"))
+
+			Expect(os.WriteFile(configPath, []byte(`
+[crio.runtime]
+log_level = "error"
+`), 0o600)).To(Succeed())
+
+			// When
+			err = config.Reload(ctx.Context)
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+			Expect(config.LogLevel).To(Equal("error"))
+		})
 	})
 })
