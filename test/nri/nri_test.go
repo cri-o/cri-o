@@ -1,6 +1,7 @@
 package nri
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -151,6 +152,41 @@ func TestContainerEvents(stdT *testing.T) {
 
 	t.stopPod(pod)
 	t.removePod(pod)
+}
+
+func TestFailedContainerStart(stdT *testing.T) {
+	skipTestForCondition(stdT,
+		map[string]bool{
+			"no runtime connection": crio == nil,
+		},
+	)
+
+	var (
+		failStart = func(*plugin, *api.PodSandbox, *api.Container) error {
+			return errors.New("start refused by test plugin")
+		}
+
+		t = &nriTest{
+			plugins: []*plugin{nil},
+			options: [][]PluginOption{
+				{WithStartHandler(failStart)},
+			},
+		}
+	)
+
+	t.Setup(stdT)
+	t.StartPlugins(WaitForPluginSync)
+	p := t.plugins[0]
+
+	pod := t.createPod()
+	ctr := t.createContainer(pod)
+
+	require.ErrorContains(t, crio.StartContainer(ctr), "start refused by test plugin")
+	require.NotNil(
+		t,
+		p.WaitEvent(StopContainerEvent(pod, ctr), eventTimeout),
+		"container stop event",
+	)
 }
 
 func TestMountInjection(stdT *testing.T) {

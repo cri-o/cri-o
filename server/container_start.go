@@ -91,10 +91,6 @@ func (s *Server) StartContainer(
 
 	hooks := s.hooksRetriever.Get(ctx, sandbox.RuntimeHandler(), sandbox.Annotations())
 
-	if err := s.nri.startContainer(ctx, sandbox, c); err != nil {
-		log.Warnf(ctx, "NRI start failed for container %q: %v", c.ID(), err)
-	}
-
 	defer func() {
 		// if the call to StartContainer fails below we still want to fill
 		// some fields of a container status. In particular, we're going to
@@ -122,6 +118,10 @@ func (s *Server) StartContainer(
 			log.Warnf(ctx, "Unable to write containers %s state to disk: %v", c.ID(), err)
 		}
 	}()
+
+	if err := s.nri.startContainer(ctx, sandbox, c); err != nil {
+		return nil, fmt.Errorf("NRI start failed for container %q: %w", c.ID(), err)
+	}
 
 	if hooks != nil {
 		if err := hooks.PreStart(ctx, c, sandbox); err != nil {
