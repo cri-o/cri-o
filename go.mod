@@ -24,7 +24,7 @@ require (
 	github.com/containers/conmon-rs v1.2.3
 	github.com/containers/kubensmnt v1.3.0
 	github.com/containers/ocicrypt v1.3.2
-	github.com/coreos/go-systemd/v22 v22.7.0
+	github.com/coreos/go-systemd/v22 v22.8.0
 	github.com/creack/pty v1.1.24
 	github.com/cri-o/crio-credential-provider v0.1.2
 	github.com/cri-o/ocicni v0.6.0
@@ -43,13 +43,13 @@ require (
 	github.com/kata-containers/kata-containers/src/runtime v0.0.0-20250828155603-754f07cff239
 	github.com/moby/sys/capability v0.5.0
 	github.com/moby/sys/devices v0.1.1
-	github.com/moby/sys/mountinfo v0.7.3
-	github.com/moby/sys/user v0.5.0
+	github.com/moby/sys/mountinfo v0.7.4
+	github.com/moby/sys/user v0.5.1
 	github.com/moby/sys/userns v0.2.1
 	github.com/modelpack/model-spec v0.0.7
 	github.com/onsi/ginkgo/v2 v2.34.0
 	github.com/onsi/gomega v1.44.0
-	github.com/opencontainers/cgroups v0.1.1
+	github.com/opencontainers/cgroups v0.1.2
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/opencontainers/runtime-spec v1.3.0
