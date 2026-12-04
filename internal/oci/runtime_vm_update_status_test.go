@@ -29,6 +29,8 @@ type fakeTaskService struct {
 	stateResp *task.StateResponse
 	stateErr  error
 	stateCtx  context.Context
+	statsResp *task.StatsResponse
+	statsErr  error
 }
 
 func (f *fakeTaskService) Kill(ctx context.Context, _ *task.KillRequest) (*emptypb.Empty, error) {
@@ -47,6 +49,13 @@ func (f *fakeTaskService) State(
 	}
 
 	return f.stateResp, nil
+}
+
+func (f *fakeTaskService) Stats(
+	_ context.Context,
+	_ *task.StatsRequest,
+) (*task.StatsResponse, error) {
+	return f.statsResp, f.statsErr
 }
 
 func newTestContainerWithBundle(bundlePath string) *oci.Container {
@@ -176,6 +185,16 @@ var _ = t.Describe("RuntimeVM StopContainer after restore", func() {
 		Expect(r.HasTask()).To(BeFalse())
 		Expect(r.StopContainer(context.Background(), c, 30)).To(Succeed())
 	})
+
+	It("should not panic when task is nil and container is running", func() {
+		c := newTestContainerWithBundle(GinkgoT().TempDir())
+		c.SetState(&oci.ContainerState{})
+		c.State().Status = oci.ContainerStateRunning
+
+		r := oci.NewRuntimeVM()
+		err := r.StopContainer(context.Background(), c, 30)
+		Expect(err).To(MatchError(ContainSubstring("shim not connected")))
+	})
 })
 
 var _ = t.Describe("RuntimeVM DeleteContainer after restore", func() {
@@ -216,6 +235,18 @@ var _ = t.Describe("RuntimeVM kill", func() {
 	It("should propagate errors that are not ttrpc.ErrClosed", func() {
 		r := oci.NewRuntimeVMWithTask(&fakeTaskService{killErr: context.DeadlineExceeded})
 		Expect(r.Kill(context.Background(), "ctr-id", "", syscall.SIGTERM)).To(HaveOccurred())
+	})
+
+	It("should return an error instead of panicking when the shim isn't connected", func() {
+		bundleDir := GinkgoT().TempDir()
+		c := newTestContainerWithBundle(bundleDir)
+		c.SetState(&oci.ContainerState{})
+
+		r := oci.NewRuntimeVM()
+		Expect(r.Kill(context.Background(), "ctr-id", "", syscall.SIGTERM)).To(HaveOccurred())
+
+		_, err := r.CgroupStats(context.Background(), c, "")
+		Expect(err).To(HaveOccurred())
 	})
 
 	It("should return nil when kill succeeds", func() {

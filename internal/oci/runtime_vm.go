@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -58,9 +59,12 @@ type runtimeVM struct {
 	exitsPath  string
 	pullImage  bool
 	ctx        context.Context
-	client     *ttrpc.Client
-	task       task.TaskService
-	handler    *config.RuntimeHandler
+	// task holds the shim task.TaskService. It's set by CreateContainer, or on
+	// restore by updateContainerStatus, and read concurrently with those
+	// writes (CgroupStats, exec), so it's stored atomically. Read it with
+	// taskClient.
+	task    atomic.Value
+	handler *config.RuntimeHandler
 
 	ctrs map[string]containerInfo
 }
@@ -80,6 +84,19 @@ const (
 	// vmLivenessTimeout bounds the shim liveness check before an exec.
 	vmLivenessTimeout = 10 * time.Second
 )
+
+var errShimNotConnected = errors.New("shim not connected")
+
+// taskClient returns the shim task client, or errShimNotConnected if the shim
+// isn't connected yet.
+func (r *runtimeVM) taskClient() (task.TaskService, error) {
+	t, ok := r.task.Load().(task.TaskService)
+	if !ok {
+		return nil, errShimNotConnected
+	}
+
+	return t, nil
+}
 
 // newRuntimeVM creates a new runtimeVM instance.
 func newRuntimeVM(handler *config.RuntimeHandler, exitsPath string) RuntimeImpl {
@@ -272,9 +289,14 @@ func (r *runtimeVM) CreateContainer(
 	taskCtx, taskCancel := context.WithTimeout(ctx, timeout)
 	defer taskCancel()
 
+	taskClient, err := r.taskClient()
+	if err != nil {
+		return err
+	}
+
 	go func() {
 		// Create the container
-		if resp, err := r.task.Create(taskCtx, request); err != nil {
+		if resp, err := taskClient.Create(taskCtx, request); err != nil {
 			createdCh <- errdefs.FromGRPC(err)
 		} else if err := c.state.SetInitPid(int(resp.GetPid())); err != nil {
 			createdCh <- err
@@ -405,8 +427,7 @@ func (r *runtimeVM) startRuntimeDaemon(ctx context.Context, c *Container) error 
 	cl := ttrpc.NewClient(conn, options)
 
 	// Update the runtime structure
-	r.client = cl
-	r.task = task.NewTaskClient(cl)
+	r.task.Store(task.NewTaskClient(cl))
 
 	return nil
 }
@@ -659,8 +680,13 @@ func (r *runtimeVM) execContainerCommon(
 		Spec:     protobuf.FromAny(anyType),
 	}
 
+	taskClient, err := r.taskClient()
+	if err != nil {
+		return execError, err
+	}
+
 	// Create the "exec" process
-	if _, err = r.task.Exec(r.ctx, request); err != nil {
+	if _, err = taskClient.Exec(r.ctx, request); err != nil {
 		return execError, errdefs.FromGRPC(err)
 	}
 
@@ -771,7 +797,12 @@ func (r *runtimeVM) UpdateContainer(
 		return err
 	}
 
-	if _, err := r.task.Update(r.ctx, &task.UpdateTaskRequest{
+	taskClient, err := r.taskClient()
+	if err != nil {
+		return err
+	}
+
+	if _, err = taskClient.Update(r.ctx, &task.UpdateTaskRequest{
 		ID:        c.ID(),
 		Resources: protobuf.FromAny(anyType),
 	}); err != nil {
@@ -809,7 +840,8 @@ func (r *runtimeVM) StopContainer(ctx context.Context, c *Container, timeout int
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
 
-	stopCh := make(chan error)
+	// Buffered so the waiter can exit if we return early (e.g. kill fails).
+	stopCh := make(chan error, 1)
 
 	go func() {
 		// errdefs.ErrNotFound actually comes from a closed connection, which is expected
@@ -946,7 +978,11 @@ func (r *runtimeVM) deleteContainer(c *Container, force bool) error {
 		return err
 	}
 
-	_, err := r.task.Shutdown(r.ctx, &task.ShutdownRequest{ID: c.ID()})
+	taskClient, err := r.taskClient()
+	if err == nil {
+		_, err = taskClient.Shutdown(r.ctx, &task.ShutdownRequest{ID: c.ID()})
+	}
+
 	if err != nil && !errors.Is(err, ttrpc.ErrClosed) && !force {
 		return err
 	}
@@ -1010,7 +1046,7 @@ func (r *runtimeVM) updateContainerStatus(ctx context.Context, c *Container) err
 
 	// This can happen on restore. We need to read shim address from the bundle path.
 	// And then connect to the existing gRPC server with this address.
-	if r.task == nil {
+	if _, err := r.taskClient(); err != nil {
 		addressPath := filepath.Join(c.BundlePath(), "address")
 
 		data, err := os.ReadFile(addressPath)
@@ -1051,11 +1087,15 @@ func (r *runtimeVM) updateContainerStatus(ctx context.Context, c *Container) err
 
 		options := ttrpc.WithOnClose(func() { conn.Close() })
 		cl := ttrpc.NewClient(conn, options)
-		r.client = cl
-		r.task = task.NewTaskClient(cl)
+		r.task.Store(task.NewTaskClient(cl))
 	}
 
-	response, err := r.task.State(r.ctx, &task.StateRequest{
+	taskClient, err := r.taskClient()
+	if err != nil {
+		return err
+	}
+
+	response, err := taskClient.State(r.ctx, &task.StateRequest{
 		ID: c.ID(),
 	})
 	if err != nil {
@@ -1229,7 +1269,12 @@ func (r *runtimeVM) PauseContainer(ctx context.Context, c *Container) error {
 	c.opLock.Lock()
 	defer c.opLock.Unlock()
 
-	if _, err := r.task.Pause(r.ctx, &task.PauseRequest{
+	taskClient, err := r.taskClient()
+	if err != nil {
+		return err
+	}
+
+	if _, err = taskClient.Pause(r.ctx, &task.PauseRequest{
 		ID: c.ID(),
 	}); err != nil {
 		return errdefs.FromGRPC(err)
@@ -1247,7 +1292,12 @@ func (r *runtimeVM) UnpauseContainer(ctx context.Context, c *Container) error {
 	c.opLock.Lock()
 	defer c.opLock.Unlock()
 
-	if _, err := r.task.Resume(r.ctx, &task.ResumeRequest{
+	taskClient, err := r.taskClient()
+	if err != nil {
+		return err
+	}
+
+	if _, err = taskClient.Resume(r.ctx, &task.ResumeRequest{
 		ID: c.ID(),
 	}); err != nil {
 		return errdefs.FromGRPC(err)
@@ -1347,7 +1397,12 @@ func (r *runtimeVM) ReopenContainerLog(ctx context.Context, c *Container) error 
 }
 
 func (r *runtimeVM) start(ctrID, execID string) error {
-	if _, err := r.task.Start(r.ctx, &task.StartRequest{
+	taskClient, err := r.taskClient()
+	if err != nil {
+		return err
+	}
+
+	if _, err = taskClient.Start(r.ctx, &task.StartRequest{
 		ID:     ctrID,
 		ExecID: execID,
 	}); err != nil {
@@ -1358,7 +1413,12 @@ func (r *runtimeVM) start(ctrID, execID string) error {
 }
 
 func (r *runtimeVM) wait(ctrID, execID string) (int32, error) {
-	resp, err := r.task.Wait(r.ctx, &task.WaitRequest{
+	taskClient, err := r.taskClient()
+	if err != nil {
+		return -1, err
+	}
+
+	resp, err := taskClient.Wait(r.ctx, &task.WaitRequest{
 		ID:     ctrID,
 		ExecID: execID,
 	})
@@ -1374,7 +1434,12 @@ func (r *runtimeVM) wait(ctrID, execID string) (int32, error) {
 }
 
 func (r *runtimeVM) kill(ctx context.Context, ctrID, execID string, signal syscall.Signal) error {
-	if _, err := r.task.Kill(ctx, &task.KillRequest{
+	taskClient, err := r.taskClient()
+	if err != nil {
+		return err
+	}
+
+	if _, err = taskClient.Kill(ctx, &task.KillRequest{
 		ID:     ctrID,
 		ExecID: execID,
 		Signal: uint32(signal),
@@ -1392,7 +1457,12 @@ func (r *runtimeVM) kill(ctx context.Context, ctrID, execID string, signal sysca
 }
 
 func (r *runtimeVM) remove(ctrID, execID string) error {
-	if _, err := r.task.Delete(r.ctx, &task.DeleteRequest{
+	taskClient, err := r.taskClient()
+	if err != nil {
+		return err
+	}
+
+	if _, err = taskClient.Delete(r.ctx, &task.DeleteRequest{
 		ID:     ctrID,
 		ExecID: execID,
 	}); err != nil && !errors.Is(err, ttrpc.ErrClosed) {
@@ -1403,7 +1473,12 @@ func (r *runtimeVM) remove(ctrID, execID string) error {
 }
 
 func (r *runtimeVM) resizePty(ctrID, execID string, size remotecommand.TerminalSize) error {
-	_, err := r.task.ResizePty(r.ctx, &task.ResizePtyRequest{
+	taskClient, err := r.taskClient()
+	if err != nil {
+		return err
+	}
+
+	_, err = taskClient.ResizePty(r.ctx, &task.ResizePtyRequest{
 		ID:     ctrID,
 		ExecID: execID,
 		Width:  uint32(size.Width),
@@ -1417,7 +1492,12 @@ func (r *runtimeVM) resizePty(ctrID, execID string, size remotecommand.TerminalS
 }
 
 func (r *runtimeVM) closeIO(ctrID, execID string) error {
-	_, err := r.task.CloseIO(r.ctx, &task.CloseIORequest{
+	taskClient, err := r.taskClient()
+	if err != nil {
+		return err
+	}
+
+	_, err = taskClient.CloseIO(r.ctx, &task.CloseIORequest{
 		ID:     ctrID,
 		ExecID: execID,
 		Stdin:  true,
@@ -1478,7 +1558,8 @@ func (r *runtimeVM) IsContainerAlive(ctx context.Context, c *Container) (bool, e
 	// which can be the first thing that happens after a CRI-O restart. Without it
 	// there is nothing to ask, but a container CRI-O already recorded as stopped
 	// is not alive.
-	if r.task == nil {
+	taskClient, err := r.taskClient()
+	if err != nil {
 		if c.State().Status == ContainerStateStopped {
 			return false, nil
 		}
@@ -1489,7 +1570,7 @@ func (r *runtimeVM) IsContainerAlive(ctx context.Context, c *Container) (bool, e
 	aliveCtx, cancel := context.WithTimeout(ctx, vmLivenessTimeout)
 	defer cancel()
 
-	response, err := r.task.State(aliveCtx, &task.StateRequest{ID: c.ID()})
+	response, err := taskClient.State(aliveCtx, &task.StateRequest{ID: c.ID()})
 	if err != nil {
 		// The container is gone: the shim connection is closed or the shim
 		// does not have the container anymore.

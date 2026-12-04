@@ -34,6 +34,16 @@ func (c *Container) SetStateAndSpoofPid(state *ContainerState) {
 	c.state = state
 }
 
+// LockOp takes the container's opLock, as a runtime state change does.
+func (c *Container) LockOp() {
+	c.opLock.Lock()
+}
+
+// UnlockOp releases the container's opLock.
+func (c *Container) UnlockOp() {
+	c.opLock.Unlock()
+}
+
 type RuntimeOCI struct {
 	*runtimeOCI
 }
@@ -75,17 +85,24 @@ func (r RuntimeVM) DeleteContainer(ctx context.Context, c *Container) error {
 }
 
 func (r RuntimeVM) HasTask() bool {
-	return r.task != nil
+	_, err := r.taskClient()
+
+	return err == nil
 }
 
 func NewRuntimeVMWithTask(t task.TaskService) RuntimeVM {
-	return RuntimeVM{
-		runtimeVM: &runtimeVM{
-			task: t,
-			ctx:  context.Background(),
-			ctrs: make(map[string]containerInfo),
-		},
+	r := &runtimeVM{
+		ctx:  context.Background(),
+		ctrs: make(map[string]containerInfo),
 	}
+	r.task.Store(t)
+
+	return RuntimeVM{runtimeVM: r}
+}
+
+// SetTask stores the shim task client, as CreateContainer does.
+func (r RuntimeVM) SetTask(t task.TaskService) {
+	r.task.Store(t)
 }
 
 func (r RuntimeVM) Kill(ctx context.Context, ctrID, execID string, signal syscall.Signal) error {
