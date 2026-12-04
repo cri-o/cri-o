@@ -63,5 +63,7 @@ func (s *StreamService) Attach(ctx context.Context, containerID string, inputStr
 		return errors.New("container is not created or running")
 	}
 
-	return s.runtimeServer.ContainerServer.Runtime().AttachContainer(s.ctx, c, inputStream, outputStream, errorStream, tty, resizeChan)
+	// Use the per-attach ctx (canceled when the streaming client disconnects), not s.ctx,
+	// so ContainerIO.Attach can tear down its goroutines on disconnect (CVE-2025-64329).
+	return s.runtimeServer.ContainerServer.Runtime().AttachContainer(ctx, c, inputStream, outputStream, errorStream, tty, resizeChan)
 }
