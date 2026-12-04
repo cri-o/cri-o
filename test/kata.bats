@@ -235,6 +235,79 @@ function teardown() {
 	crictl rmp "$pod_id"
 }
 
+@test "crio vm runtime reports container exited when its shim dies" {
+	if [[ $RUNTIME_TYPE != vm ]]; then
+		skip "only applicable to vm runtime type"
+	fi
+
+	start_crio
+
+	pod_id=$(crictl runp "$TESTDATA"/sandbox_config.json)
+	ctr_id=$(crictl create "$pod_id" "$TESTDATA"/container_sleep.json "$TESTDATA"/sandbox_config.json)
+	crictl start "$ctr_id"
+
+	output=$(crictl inspect -o table "$ctr_id")
+	[[ "${output}" == *"CONTAINER_RUNNING"* ]]
+
+	# Kill the shim of this pod, as a crash or the OOM killer would. Read the
+	# pid from the sandbox bundle, so that tests running in parallel do not
+	# kill each other's shims.
+	shim_pid_file=$(find "$TESTDIR" -type f -name shim.pid -print -quit)
+	[ -n "$shim_pid_file" ]
+	kill -9 "$(cat "$shim_pid_file")"
+
+	# No shim is left to report the exit status, so CRI-O uses 255.
+	EXPECTED_EXIT_STATUS=255 wait_until_exit "$ctr_id"
+
+	# The shim's delete command must still run to completion.
+	wait_for_log "Shim delete for container ${ctr_id} completed"
+
+	crictl rm "$ctr_id"
+	crictl stopp "$pod_id"
+	crictl rmp "$pod_id"
+}
+
+@test "crio restore then remove cleans up a dead shim" {
+	if [[ $RUNTIME_TYPE != vm ]]; then
+		skip "only applicable to vm runtime type"
+	fi
+
+	start_crio
+
+	pod_id=$(crictl runp "$TESTDATA"/sandbox_config.json)
+	ctr_id=$(crictl create "$pod_id" "$TESTDATA"/container_sleep.json "$TESTDATA"/sandbox_config.json)
+	crictl start "$ctr_id"
+
+	output=$(crictl inspect -o table "$ctr_id")
+	[[ "${output}" == *"CONTAINER_RUNNING"* ]]
+
+	stop_crio_no_clean ""
+
+	# Kill the shim of this pod while CRI-O is down, as a crash or the OOM
+	# killer would, and remove the address files so that the restore cannot
+	# reconnect. Read the pid from the sandbox bundle, so that tests running in
+	# parallel do not kill each other's shims.
+	shim_pid_file=$(find "$TESTDIR" -type f -name shim.pid -print -quit)
+	[ -n "$shim_pid_file" ]
+	kill -9 "$(cat "$shim_pid_file")"
+	find "$TESTDIR"/ -name address -exec rm \{\} \;
+
+	start_crio_no_setup
+
+	# The restore marks the container exited, but nothing watches a restored
+	# container, so the removal is the last chance to release what the dead
+	# shim left behind.
+	output=$(crictl inspect -o table "$ctr_id")
+	[[ "${output}" == *"CONTAINER_EXITED"* ]]
+	[[ "${output}" == *"Exit Code: 255"* ]]
+
+	crictl rm "$ctr_id"
+	wait_for_log "Shim delete for container ${ctr_id} completed"
+
+	crictl stopp "$pod_id"
+	crictl rmp "$pod_id"
+}
+
 @test "crio vm pod with signal trapping container deletes gracefully" {
 	if [[ $RUNTIME_TYPE != vm ]]; then
 		skip "only applicable to vm runtime type"
