@@ -47,6 +47,12 @@ func (s *Server) ContainerStatus(
 	imageNameInSpec := ""
 	if someNameOfTheImage := c.SomeNameOfTheImage(); someNameOfTheImage != nil {
 		imageNameInSpec = someNameOfTheImage.StringForOutOfProcessConsumptionOnly()
+	} else if userRequestedImage := c.CRIContainer().GetImage().GetImage(); userRequestedImage != "" {
+		// The image has no name in the local storage, for example when it was
+		// pulled by ID and the tag was moved to another image in the meantime.
+		// Fall back to the requested image to not report an empty image, which
+		// makes the CRI client reject the container status.
+		imageNameInSpec = userRequestedImage
 	}
 
 	imageID := ""

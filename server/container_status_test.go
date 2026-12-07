@@ -89,6 +89,23 @@ var _ = t.Describe("ContainerStatus", func() {
 			}, types.ContainerState_CONTAINER_EXITED, false),
 		)
 
+		It("should report the requested image when the image has no name", func() {
+			// Given
+			setupSUT()
+			addContainerAndSandbox()
+			testContainer.SetStateAndSpoofPid(&oci.ContainerState{
+				State: specs.State{Status: oci.ContainerStateRunning},
+			})
+
+			// When
+			response, err := sut.ContainerStatus(context.Background(),
+				&types.ContainerStatusRequest{ContainerId: testContainer.ID()})
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetStatus().GetImage().GetImage()).To(Equal("pauseImage"))
+		})
+
 		It("should fail with invalid container ID", func() {
 			// Given
 			// When
