@@ -181,7 +181,14 @@ func TestFailedContainerStart(stdT *testing.T) {
 	pod := t.createPod()
 	ctr := t.createContainer(pod)
 
-	require.ErrorContains(t, crio.StartContainer(ctr), "start refused by test plugin")
+	// The container never ran, so the failed start should not wait for a
+	// graceful stop until the request times out.
+	began := time.Now()
+	err := crio.StartContainer(ctr)
+	elapsed := time.Since(began)
+
+	require.ErrorContains(t, err, "start refused by test plugin")
+	require.Less(t, elapsed, 5*time.Second, "failed start returns quickly")
 	require.NotNil(
 		t,
 		p.WaitEvent(StopContainerEvent(pod, ctr), eventTimeout),

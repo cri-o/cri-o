@@ -109,7 +109,9 @@ func (s *Server) StartContainer(
 				log.Warnf(ctx, "NRI stop failed for container %q: %v", c.ID(), err)
 			}
 
-			if err := s.removeContainerInPod(ctx, sandbox, c); err != nil {
+			// The start failed, so kill the container right away instead of
+			// waiting for a graceful stop until the request times out.
+			if err := s.removeContainerInPod(ctx, sandbox, c, 0); err != nil {
 				log.Warnf(ctx, "Failed to delete container in runtime %s: %v", c.ID(), err)
 			}
 		}

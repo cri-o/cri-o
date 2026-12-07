@@ -48,7 +48,7 @@ func (s *Server) RemoveContainer(
 
 	sb := s.getSandbox(ctx, c.Sandbox())
 
-	if err := s.removeContainerInPod(ctx, sb, c); err != nil {
+	if err := s.removeContainerInPod(ctx, sb, c, stopTimeoutFromContext(ctx)); err != nil {
 		return nil, err
 	}
 
@@ -64,12 +64,13 @@ func (s *Server) removeContainerInPod(
 	ctx context.Context,
 	sb *sandbox.Sandbox,
 	c *oci.Container,
+	stopTimeout int64,
 ) error {
 	ctx, span := log.StartSpan(ctx)
 	defer span.End()
 
 	if !sb.Stopped() {
-		if err := s.stopContainer(ctx, c, stopTimeoutFromContext(ctx)); err != nil {
+		if err := s.stopContainer(ctx, c, stopTimeout); err != nil {
 			return fmt.Errorf("failed to stop container for removal %w", err)
 		}
 	}
