@@ -614,6 +614,27 @@ func (c *Container) Living() error {
 	return nil
 }
 
+// signalInitProcess sends sig to the container's init process directly, for
+// when the runtime can no longer reach it. Callers must first establish that
+// the process is alive with Living(), which matches the recorded PID against
+// its start time, so this cannot signal a PID that has since been reused.
+//
+// Like Living, this is not usable for runtimeVM, where InitPid is the PID of a
+// virtual machine shared with the sandbox's other containers.
+func (c *Container) signalInitProcess(sig syscall.Signal) error {
+	if err := unix.Kill(c.state.InitPid, sig); err != nil && !errors.Is(err, unix.ESRCH) {
+		return fmt.Errorf(
+			"sending signal %d to init process %d of container %s: %w",
+			sig,
+			c.state.InitPid,
+			c.ID(),
+			err,
+		)
+	}
+
+	return nil
+}
+
 // ProcessState checks if a container's init PID exists and it's running without
 // calling a given runtime directly to check the state, which is expensive, and
 // additionally returns the current state of the init process as reported by the

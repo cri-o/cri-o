@@ -1068,6 +1068,15 @@ func (r *runtimeOCI) StopLoopForContainer(
 
 			return
 		}
+
+		// The runtime could not deliver the signal, but the init process is
+		// alive and verified as ours, so deliver it ourselves. Leaving it to
+		// the retries below would spend the entire grace period on commands
+		// the runtime is unable to act on, and the workload would never see
+		// its stop signal at all.
+		if err := c.signalInitProcess(c.StopSignal()); err != nil {
+			log.Warnf(ctx, "Unable to signal init process of container %s: %v", c.ID(), err)
+		}
 	}
 
 	done := make(chan struct{})
@@ -1167,6 +1176,16 @@ killContainer:
 				log.Errorf(ctx, "Killing container %v failed: %v", c.ID(), err)
 			} else {
 				log.Debugf(ctx, "Error while killing container %s: %v", c.ID(), err)
+			}
+
+			// A runtime that can no longer reach the container will not kill
+			// it however many times we ask, so retrying alone would spin here
+			// until the node shuts down. Kill the verified init process
+			// ourselves instead.
+			if c.Living() == nil {
+				if err := Kill(c.state.InitPid); err != nil {
+					log.Errorf(ctx, "Unable to kill init process of container %s: %v", c.ID(), err)
+				}
 			}
 		}
 
