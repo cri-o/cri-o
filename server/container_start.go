@@ -113,6 +113,10 @@ func (s *Server) StartContainer(
 			// waiting for a graceful stop until the request times out.
 			if err := s.removeContainerInPod(ctx, sandbox, c, 0); err != nil {
 				log.Warnf(ctx, "Failed to delete container in runtime %s: %v", c.ID(), err)
+			} else {
+				// RemoveContainer will not find the container any more,
+				// so close its seccomp notifier here.
+				s.removeSeccompNotifier(ctx, c)
 			}
 		}
 
