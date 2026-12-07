@@ -650,11 +650,12 @@ func (c *Container) pid() (int, string, error) { //nolint:gocritic // Ignore unn
 		return 0, "", ErrNotInitialized
 	}
 
-	// container has stopped (as pid is initialized but the runc state has overwritten it)
-	if c.state.Pid == 0 {
-		return 0, "", ErrNotFound
-	}
-
+	// state.Pid is deliberately not consulted here. It is only written by a
+	// successful decode of the runtime's state output, so it stays zero for a
+	// container whose first status refresh never succeeded - and reading it as
+	// proof of death reports a running container as gone. InitPid together with
+	// InitStartTime is sufficient: the checks below detect an exited process, a
+	// reaped and reused PID, and a zombie alike.
 	if err := unix.Kill(c.state.InitPid, 0); err != nil {
 		if errors.Is(err, unix.ESRCH) {
 			return 0, "", ErrNotFound

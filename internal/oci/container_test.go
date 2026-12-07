@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path"
 	"strconv"
 	"time"
@@ -503,6 +504,34 @@ var _ = t.Describe("Container", func() {
 			// Then
 			Expect(err).To(HaveOccurred())
 		})
+		It("should succeed if the runtime never confirmed the pid", func() {
+			// Given a container createContainer recorded an InitPid for but
+			// whose state.Pid was never populated, because the first status
+			// refresh failed. The init process is running, so reporting it as
+			// gone makes StopContainer return success without signalling it and
+			// strands the process with its transient systemd scope.
+			cmd := exec.Command("sleep", "300")
+			Expect(cmd.Start()).To(Succeed())
+
+			defer func() {
+				//nolint:errcheck // best-effort cleanup in test teardown
+				cmd.Process.Kill()
+				// make sure the entry in the process table is cleaned up
+				//nolint:errcheck // best-effort cleanup in test teardown
+				cmd.Wait()
+			}()
+
+			state := &oci.ContainerState{}
+			Expect(state.SetInitPid(cmd.Process.Pid)).To(Succeed())
+			state.Pid = 0
+			sut.SetState(state)
+
+			// When
+			err := sut.Living()
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+		})
 	})
 	t.Describe("ProcessState", func() {
 		It("should be false if pid uninitialized", func() {
@@ -573,15 +602,20 @@ var _ = t.Describe("Container", func() {
 			Expect(err).To(HaveOccurred())
 		})
 		It("should fail gracefully when pid has been stopped", func() {
-			// Given
+			// Given a container whose init process has exited. A `runtime state`
+			// call after that zeroes state.Pid, but InitPid keeps pointing at
+			// the PID the runtime started, which no longer exists.
+			cmd := exec.Command("sleep", "300")
+			Expect(cmd.Start()).To(Succeed())
+
 			state := &oci.ContainerState{}
-			state.Pid = alwaysRunningPid
-			Expect(state.SetInitPid(state.Pid)).To(Succeed())
-			// a `runtime state ctr` call after the container has been stopped
-			// will set the state pid to 0. However, InitPid never changes
-			// so we have a separate handle for when Pid is 0 but InitPid is not
+			Expect(state.SetInitPid(cmd.Process.Pid)).To(Succeed())
 			state.Pid = 0
 			sut.SetState(state)
+
+			Expect(cmd.Process.Kill()).To(Succeed())
+			// Reap it, so the PID is released rather than left as a zombie.
+			Expect(cmd.Wait()).NotTo(Succeed())
 
 			// When
 			pid, err := sut.Pid()
