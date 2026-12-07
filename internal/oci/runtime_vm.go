@@ -79,6 +79,12 @@ const (
 
 	// vmLivenessTimeout bounds the shim liveness check before an exec.
 	vmLivenessTimeout = 10 * time.Second
+
+	// shimDeleteTimeout bounds how long a dead-shim cleanup delete may run.
+	// The status refresh and delete paths hold the container opLock while
+	// cleanupDeadShim runs, so a wedged delete command must not be able to
+	// block them indefinitely.
+	shimDeleteTimeout = 30 * time.Second
 )
 
 // newRuntimeVM creates a new runtimeVM instance.
@@ -942,6 +948,18 @@ func (r *runtimeVM) deleteContainer(c *Container, force bool) error {
 		return err
 	}
 
+	if r.task == nil {
+		// The shim is gone; there is no ttrpc task to shut down. Ask the
+		// shim binary directly to clean up after its dead self (upstream
+		// issue cri-o/cri-o#10486), then finish the local bookkeeping.
+		r.cleanupDeadShim(r.ctx, c)
+		r.Lock()
+		delete(r.ctrs, c.ID())
+		r.Unlock()
+
+		return nil
+	}
+
 	if err := r.remove(c.ID(), ""); err != nil && !force {
 		return err
 	}
@@ -1001,6 +1019,89 @@ func containerStateFromTaskStatus(status tasktypes.Status) (rspec.ContainerState
 	return "", false
 }
 
+// cleanupDeadShim invokes the runtime's shim binary in its special "delete"
+// mode, the shim v2 way for a container manager to ask the runtime to release
+// everything a dead shim left behind on the host (VM process, virtiofsd,
+// mounts, runtime state dirs). containerd does this via
+// cleanupAfterDeadShim; CRI-O had no equivalent, which is upstream issue
+// cri-o/cri-o#10486. The command is:
+//
+//	<shim-binary> -namespace <ns> -address <crio-addr> -publish-binary <self>
+//	    -id <container-id> delete
+//
+// It always runs in the container's bundle directory (set as the command's
+// working directory via CommandConfig.Path; the shim reads the OCI config
+// there). Failures are logged but never propagated: cleanup is best effort
+// on a best-effort path.
+func (r *runtimeVM) cleanupDeadShim(ctx context.Context, c *Container) {
+	args := []string{"-id", c.ID(), "delete"}
+	nsCtx := r.ctx
+	if _, err := namespaces.NamespaceRequired(nsCtx); err != nil {
+		nsCtx = namespaces.WithNamespace(nsCtx, namespaces.Default)
+	}
+
+	cmd, err := client.Command(nsCtx, &client.CommandConfig{
+		Runtime: r.handler.RuntimePath,
+		Path:    c.BundlePath(),
+		Args:    args,
+	})
+	if err != nil {
+		log.Warnf(ctx, "Failed to build shim delete command for %s: %v", c.ID(), err)
+		return
+	}
+
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+
+	if err := cmd.Start(); err != nil {
+		log.Warnf(ctx, "Failed to start shim delete for %s: %v", c.ID(), err)
+		return
+	}
+
+	// The shim delete must not run forever: the status refresh and delete
+	// paths hold the container opLock while cleanupDeadShim runs, and a
+	// cancelled caller must not be left waiting either. A plain context
+	// timeout would only kill the direct child; grandchildren would keep the
+	// stdout pipe open and make Wait() hang regardless. client.Command puts
+	// the shim in its own process group (Setpgid), so on timeout or
+	// cancellation the whole group is killed instead.
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			log.Warnf(ctx, "Failed to run shim delete for %s: %v (output: %s)", c.ID(), err, output.String())
+			return
+		}
+	case <-ctx.Done():
+		// Negative pid targets the process group whose pgid equals the
+		// shim's pid, thanks to Setpgid: true.
+		if err := unix.Kill(-cmd.Process.Pid, unix.SIGKILL); err != nil && !errors.Is(err, unix.ESRCH) {
+			log.Warnf(ctx, "Failed to kill shim delete for %s: %v", c.ID(), err)
+		}
+
+		<-done // wait for Wait() to return once the process group is gone
+		log.Warnf(ctx, "Shim delete for %s aborted: %v", c.ID(), ctx.Err())
+
+		return
+	case <-time.After(shimDeleteTimeout):
+		// Negative pid targets the process group whose pgid equals the
+		// shim's pid, thanks to Setpgid: true.
+		if err := unix.Kill(-cmd.Process.Pid, unix.SIGKILL); err != nil && !errors.Is(err, unix.ESRCH) {
+			log.Warnf(ctx, "Failed to kill wedged shim delete for %s: %v", c.ID(), err)
+		}
+
+		<-done // wait for Wait() to return once the process group is gone
+		log.Warnf(ctx, "Shim delete for %s timed out after %s", c.ID(), shimDeleteTimeout)
+
+		return
+	}
+
+	log.Infof(ctx, "Shim delete for %s completed: %s", c.ID(), output.String())
+}
+
 // updateContainerStatus is a UpdateContainerStatus helper, which actually does the container's
 // status refresh.
 // It does **not** Lock the container, thus it's the caller responsibility to do so, when needed.
@@ -1028,6 +1129,13 @@ func (r *runtimeVM) updateContainerStatus(ctx context.Context, c *Container) err
 					"Shim address file missing for %s, marking container stopped", c.ID())
 				markContainerStopped(c)
 
+				// The shim is gone. Invoke the shim binary's delete command as
+				// the runtime's only hook to release whatever the dead shim
+				// held on the host (VM, virtiofsd, mounts, run state dirs).
+				// This is the CRI-O equivalent of containerd's
+				// cleanupAfterDeadShim (upstream issue cri-o/cri-o#10486).
+				r.cleanupDeadShim(ctx, c)
+
 				return nil
 			}
 
@@ -1045,6 +1153,13 @@ func (r *runtimeVM) updateContainerStatus(ctx context.Context, c *Container) err
 				c.ID(), err)
 
 			markContainerStopped(c)
+
+			// The shim is gone. Invoke the shim binary's delete command as the
+			// runtime's only hook to release whatever the dead shim held on
+			// the host (VM, virtiofsd, mounts, run state dirs). This is the
+			// CRI-O equivalent of containerd's cleanupAfterDeadShim (upstream
+			// issue cri-o/cri-o#10486).
+			r.cleanupDeadShim(ctx, c)
 
 			return nil
 		}
@@ -1358,6 +1473,13 @@ func (r *runtimeVM) start(ctrID, execID string) error {
 }
 
 func (r *runtimeVM) wait(ctrID, execID string) (int32, error) {
+	if r.task == nil {
+		// No shim task was set up (e.g. the shim process is dead or the
+		// sandbox was restored from stale state). Treat the container as
+		// not found instead of dereferencing a nil task and crashing.
+		return -1, errdefs.ErrNotFound
+	}
+
 	resp, err := r.task.Wait(r.ctx, &task.WaitRequest{
 		ID:     ctrID,
 		ExecID: execID,
@@ -1374,6 +1496,12 @@ func (r *runtimeVM) wait(ctrID, execID string) (int32, error) {
 }
 
 func (r *runtimeVM) kill(ctx context.Context, ctrID, execID string, signal syscall.Signal) error {
+	if r.task == nil {
+		// See wait(): no shim task was set up. A missing shim means the
+		// container is already gone, so killing it is a no-op.
+		return nil
+	}
+
 	if _, err := r.task.Kill(ctx, &task.KillRequest{
 		ID:     ctrID,
 		ExecID: execID,
@@ -1392,6 +1520,12 @@ func (r *runtimeVM) kill(ctx context.Context, ctrID, execID string, signal sysca
 }
 
 func (r *runtimeVM) remove(ctrID, execID string) error {
+	if r.task == nil {
+		// See wait(): no shim task was set up. A missing shim means the
+		// container is already gone, so removing it is a no-op.
+		return nil
+	}
+
 	if _, err := r.task.Delete(r.ctx, &task.DeleteRequest{
 		ID:     ctrID,
 		ExecID: execID,
