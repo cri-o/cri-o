@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Tue, 08 Dec 2026 13:45:00 UTC for commit [2ddb2da][0]._
+_Generated on Tue, 08 Dec 2026 16:31:25 UTC for commit [61abc51][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/2ddb2dafdd69a2e5456d1c705687e5d92dadbb54
+[0]: https://github.com/cri-o/cri-o/commit/61abc514124e25aa8fe5540fdf3c5536b6ad33e9
 
 ## Outdated Dependencies
 
@@ -12,6 +12,8 @@ _Generated on Tue, 08 Dec 2026 13:45:00 UTC for commit [2ddb2da][0]._
 | github.com/containerd/containerd/api                                        | v1.10.0                            | v1.12.0                            | true   | true             |
 | github.com/containers/conmon                                                | v2.0.20+incompatible               | v2.2.1+incompatible                | true   | true             |
 | github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261207154239-8efb245ef61f | true   | true             |
+| github.com/onsi/ginkgo/v2                                                   | v2.35.0                            | v2.36.0                            | true   | true             |
+| github.com/onsi/gomega                                                      | v1.44.0                            | v1.45.0                            | true   | true             |
 | go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc | v0.72.0                            | v0.73.0                            | true   | true             |
 | go.podman.io/common                                                         | v0.68.1                            | v0.70.0                            | true   | true             |
 | go.podman.io/image/v5                                                       | v5.40.0                            | v5.42.1                            | true   | true             |
@@ -32,7 +34,7 @@ _Generated on Tue, 08 Dec 2026 13:45:00 UTC for commit [2ddb2da][0]._
 | capnproto.org/go/capnp/v3                                                   | v3.1.0-alpha.2                        |                                    | false  | true             |
 | cel.dev/expr                                                                | v0.25.3                               | v0.26.0                            | false  | true             |
 | chainguard.dev/go-grpc-kit                                                  | v0.17.17                              | v0.21.0                            | false  | true             |
-| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.26                            | false  | true             |
+| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.27                            | false  | true             |
 | cloud.google.com/go                                                         | v0.123.0                              |                                    | false  | true             |
 | cloud.google.com/go/accessapproval                                          | v1.8.8                                | v1.15.1                            | false  | true             |
 | cloud.google.com/go/accesscontextmanager                                    | v1.9.7                                | v1.17.1                            | false  | true             |
@@ -339,7 +341,7 @@ _Generated on Tue, 08 Dec 2026 13:45:00 UTC for commit [2ddb2da][0]._
 | github.com/golang/protobuf                                                  | v1.5.4                                |                                    | false  | true             |
 | github.com/golang/snappy                                                    | v1.0.0                                |                                    | false  | true             |
 | github.com/google/btree                                                     | v1.1.3                                |                                    | false  | true             |
-| github.com/google/certificate-transparency-go                               | v1.3.3                                | v1.4.0                             | false  | true             |
+| github.com/google/certificate-transparency-go                               | v1.3.3                                | v1.5.0                             | false  | true             |
 | github.com/google/gnostic-models                                            | v0.7.1                                | v0.7.2                             | false  | true             |
 | github.com/google/go-cmp                                                    | v0.7.0                                |                                    | true   | true             |
 | github.com/google/go-containerregistry                                      | v0.22.1                               |                                    | false  | true             |
@@ -458,8 +460,8 @@ _Generated on Tue, 08 Dec 2026 13:45:00 UTC for commit [2ddb2da][0]._
 | github.com/olekukonko/errors                                                | v1.2.0                                | v1.3.0                             | false  | true             |
 | github.com/olekukonko/ll                                                    | v0.1.6                                | v0.1.9                             | false  | true             |
 | github.com/olekukonko/tablewriter                                           | v1.1.5                                |                                    | false  | true             |
-| github.com/onsi/ginkgo/v2                                                   | v2.35.0                               |                                    | true   | true             |
-| github.com/onsi/gomega                                                      | v1.44.0                               |                                    | true   | true             |
+| github.com/onsi/ginkgo/v2                                                   | v2.35.0                               | v2.36.0                            | true   | true             |
+| github.com/onsi/gomega                                                      | v1.44.0                               | v1.45.0                            | true   | true             |
 | github.com/opencontainers/cgroups                                           | v0.1.2                                |                                    | true   | true             |
 | github.com/opencontainers/go-digest                                         | v1.0.0                                |                                    | true   | true             |
 | github.com/opencontainers/image-spec                                        | v1.1.1                                |                                    | true   | true             |
