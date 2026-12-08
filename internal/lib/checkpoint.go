@@ -2,6 +2,7 @@ package lib
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -220,27 +221,39 @@ func (c *ContainerServer) getDiff(
 	id string,
 	specgen *rspec.Spec,
 ) (rchanges []archive.Change, err error) {
-	layerID, err := c.GetContainerTopLayerID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
+	var changes []archive.Change
 
-	changes, err := c.store.Changes("", layerID)
-	if err == nil {
-		for _, c := range changes {
-			if skipBindMount(c.Path, specgen) {
-				continue
-			}
+	if c.nativeRootfs != nil {
+		nativeChanges, err := c.nativeRootfs.RootfsChanges(id)
+		if err != nil {
+			return nil, err
+		}
 
-			if containerMounts[c.Path] {
-				continue
-			}
+		for _, change := range nativeChanges {
+			changes = append(
+				changes,
+				archive.Change{Path: change.Path, Kind: archive.ChangeType(change.Kind)},
+			)
+		}
+	} else {
+		layerID, err := c.GetContainerTopLayerID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
 
-			rchanges = append(rchanges, c)
+		changes, err = c.store.Changes("", layerID)
+		if err != nil {
+			return nil, err
 		}
 	}
 
-	return rchanges, err
+	for _, change := range changes {
+		if !skipBindMount(change.Path, specgen) && !containerMounts[change.Path] {
+			rchanges = append(rchanges, change)
+		}
+	}
+
+	return rchanges, nil
 }
 
 type ExternalBindMount struct {
@@ -274,6 +287,13 @@ func (c *ContainerServer) prepareCheckpointExport(ctr *oci.Container) error {
 	rootFSImageName := ""
 	if someNameOfTheImage := ctr.SomeNameOfTheImage(); someNameOfTheImage != nil {
 		rootFSImageName = someNameOfTheImage.StringForOutOfProcessConsumptionOnly()
+	}
+
+	if c.nativeRootfs != nil {
+		rootFSImageName, err = c.nativeRootfs.CheckpointImageReference(ctr.ID())
+		if err != nil {
+			return err
+		}
 	}
 
 	config := &metadata.ContainerConfig{
@@ -377,14 +397,43 @@ func (c *ContainerServer) exportCheckpoint(
 		return fmt.Errorf("failed to lookup sandbox %s: %w", ctr.Sandbox(), err)
 	}
 
-	imageServer, err := c.StorageImageServer(sb)
-	if err != nil {
-		return fmt.Errorf("failed to get image service for sandbox %s: %w", sb.ID(), err)
+	var mountPoint string
+	if c.nativeRootfs != nil {
+		mountPoint, err = c.nativeRootfs.StartContainer(id)
+	} else {
+		imageServer, imageErr := c.StorageImageServer(sb)
+		if imageErr != nil {
+			return fmt.Errorf("failed to get image service for sandbox %s: %w", sb.ID(), imageErr)
+		}
+
+		mountPoint, err = imageServer.GetStore().Mount(id, specgen.Linux.MountLabel)
 	}
 
-	mountPoint, err := imageServer.GetStore().Mount(id, specgen.Linux.MountLabel)
 	if err != nil {
 		return fmt.Errorf("not able to get mountpoint for container %q: %w", id, err)
+	}
+
+	if c.nativeRootfs != nil {
+		// The exporter stats ChangeModify paths relative to the host root.
+		filtered := rootFsChanges[:0]
+		for _, change := range rootFsChanges {
+			if change.Kind == archive.ChangeModify {
+				info, err := os.Lstat(filepath.Join(mountPoint, change.Path))
+				if err != nil {
+					return err
+				}
+
+				if info.IsDir() {
+					continue
+				}
+
+				change.Kind = archive.ChangeAdd
+			}
+
+			filtered = append(filtered, change)
+		}
+
+		rootFsChanges = filtered
 	}
 
 	addToTarFiles, err := crutils.CRCreateRootFsDiffTar(&rootFsChanges, mountPoint, dest)
@@ -444,17 +493,17 @@ func (c *ContainerServer) exportCheckpoint(
 	if err != nil {
 		return fmt.Errorf("error reading checkpoint directory %q: %w", id, err)
 	}
+	defer input.Close()
 
 	// The resulting tar archive should not be readable by everyone as it contains
 	// every memory page of the checkpointed processes.
-	outFile, err := os.OpenFile(export, os.O_RDWR|os.O_CREATE, 0o600)
+	outFile, err := os.OpenFile(export, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("error creating checkpoint export file %q: %w", export, err)
 	}
-	defer outFile.Close()
 
 	_, err = io.Copy(outFile, input)
-	if err != nil {
+	if err := errors.Join(err, outFile.Close()); err != nil {
 		return err
 	}
 

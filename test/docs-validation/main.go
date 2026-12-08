@@ -45,11 +45,15 @@ var (
 		"storage_driver",   // user dependent
 	}
 
-	// Tags where it should not validate the values.
+	// Tags without a visible CLI equivalent.
 	excludedCLI = []string{
-		"workloads", // too complex an option for a CLI flag
+		"additional_stores",            // native store configuration only
+		"max_parallel_layer_downloads", // native image configuration only
+		"workloads",                    // too complex an option for a CLI flag
 		"default_validator",
 		"namespaced_auth_dir", // hidden
+		"registries_conf",     // hidden CLI override
+		"registries_conf_dir", // hidden CLI override
 	}
 
 	// Mapping for inconsistencies between tags and CLI arguments.

@@ -31,7 +31,24 @@ The [TOML format][toml] is used as the encoding of the configuration file. Every
 
 ## CRIO TABLE
 
-CRI-O reads its storage defaults from the containers-storage.conf(5) file located at /etc/containers/storage.conf. Modify this storage configuration if you want to change the system's defaults. If you want to modify storage just for CRI-O, you can change the storage configuration options here.
+The legacy backend reads its storage defaults from the containers-storage.conf(5) file located at /etc/containers/storage.conf. Modify this storage configuration if you want to change the system's defaults. If you want to modify storage just for CRI-O, you can change the storage configuration options here.
+
+**image_backend**="legacy"
+Backend for images and container root filesystems. The default is `legacy`.
+The experimental `native` backend uses an OCI image store on Linux and requires root.
+It requires writable OverlayFS on the configured storage paths, a signature policy, and CRI-O SELinux support disabled.
+Unqualified image names default to Docker Hub when the registry configuration has no aliases and leaves the search list unset or lists only Docker Hub.
+An explicitly empty search list requires registry-qualified image names.
+Use `crio check --backend native` with the legacy configuration before draining a node to switch backends.
+Preflight checks the supplied configuration. It checks that effective legacy short-name aliases preserve their resolution and that a dedicated legacy image filesystem remains in use.
+Startup checks the recorded source configuration before switching.
+Use `crio image import --backend native` to preload OCI layouts while the native store is inactive.
+Keep the previous storage root available until the switched node is healthy so it can be used for rollback.
+If rollback restores a configuration with a different `crio.store.root`, keep the native value for the rollback startup so CRI-O can find the transition record and tear down the native store.
+Backend-specific settings can be staged before switching. At startup CRI-O warns about non-default configuration values and explicit command-line options for the inactive backend.
+The native state root holds a per-store backend marker.
+After a socket has served the native backend, CRI-O also tracks its active backend under `/var/lib/crio/backend-instances`.
+This record lets CRI-O find the previous native store after its configuration drop-in is removed.
 
 **root**="/var/lib/containers/storage"
 Path to the "root directory". CRI-O stores all of its data, including containers images, in this directory.
@@ -74,6 +91,22 @@ If it was, CRI-O also attempts to repair the storage.
 Location for CRI-O to lay down the clean shutdown file.
 It is used to check whether crio had time to sync before shutting down.
 If not found, crio wipe will clear the storage directory.
+
+## CRIO.STORE TABLE
+
+**root**="/var/lib/crio"
+Persistent root for the native backend.
+
+**runroot**="/run/crio"
+Location for native container runtime state.
+
+**imagestore**=""
+Optional separate root for native image metadata, layers, and staging.
+CRI-O pairs it with the state root and checks the pairing before accessing images.
+
+**additional_stores**=[]
+Additional read-only native stores to search for images. Image removal hides an image
+from these stores in the local catalog without modifying the source.
 
 ## CRIO.API TABLE
 
@@ -504,7 +537,16 @@ Configures the level of container checkpoint and restore (CRIU) support. It acce
 
 The `crio.image` table contains settings pertaining to the management of OCI images.
 
-CRI-O reads its configured registries defaults from the system wide containers-registries.conf(5) located in /etc/containers/registries.conf.
+The legacy backend reads registry defaults from the system-wide containers-registries.conf(5) located in /etc/containers/registries.conf.
+
+**registries_conf**="/etc/crio/registries.conf"
+Registry rules for the native backend.
+
+**registries_conf_dir**="/etc/crio/registries.conf.d"
+Drop-in registry rules for the native backend.
+
+**max_parallel_layer_downloads**=6
+Maximum number of layers transferred concurrently per native image pull.
 
 **default_transport**="docker://"
 Default transport for pulling images from a remote container storage.
@@ -527,7 +569,9 @@ The command to run to have a container stay in the paused state. This option sup
 A list of images and OCI artifacts to be excluded from the kubelet's garbage collection. It allows specifying image names using either exact, glob, or keyword patterns. Exact matches must match the entire name, glob matches can have a wildcard \* at the end, and keyword matches can have wildcards on both ends. By default, this list includes the `pause` image if configured by the user, which is used as a placeholder in Kubernetes pods.
 
 **signature_policy**=""
-Path to the file which decides what sort of policy we use when deciding whether or not to trust an image that we've pulled. It is not recommended that this option be used, as the default behavior of using the system-wide default policy (i.e., /etc/containers/policy.json) is most often preferred. Please refer to containers-policy.json(5) for more details.
+Path to the policy that controls trust in images. An empty value selects the backend's default.
+The legacy backend uses the system containers policy search path. The native backend requires `/etc/crio/policy.json`.
+See containers-policy.json(5).
 
 **signature_policy_dir**="/etc/crio/policies"
 Root path for pod namespace-separated signature policies. The final policy to be used on image pull will be <SIGNATURE_POLICY_DIR>/\<NAMESPACE\>.json. If no pod namespace is being provided on image pull (via the sandbox config), or the concatenated path is non existent, then the signature_policy or system wide policy will be used as fallback. Must be an absolute path.
@@ -540,9 +584,11 @@ Path to the temporary directory to use for storing big files, used to store imag
 
 **separate_pull_cgroup**=""
 [EXPERIMENTAL] If its value is set, then images are pulled into the specified cgroup. If its value is set to "pod", then the pod's cgroup is used. It is currently supported only with the systemd cgroup manager.
+For native pulls, the cgroup applies to layer transfer and unpacking. The daemon resolves the reference, verifies signatures, fetches image metadata, and publishes the image.
 
 **auto_reload_registries**=false
-If true, CRI-O will automatically reload the mirror registry when there is an update to the 'registries.conf.d' directory. Default value is set to 'false'.
+If true, the legacy backend automatically reloads registry configuration when the `registries.conf.d` directory changes.
+The native backend automatically reloads registry configuration regardless of this setting.
 
 **pull_progress_timeout**="0s"
 The timeout for an image pull to make progress until the pull operation gets canceled. This value will be also used for calculating the pull progress interval to pull_progress_timeout / 10. Can be set to 0 to disable the timeout as well as the progress output.
@@ -552,7 +598,7 @@ This option is whether CRI-O enables OCI Artifact mount.
 If true, CRI-O can mount OCI artifacts as volumes.
 
 **short_name_mode**="enforcing"
-This option describes the short name mode.
+This option describes the short name mode for the legacy backend.
 The valid values are "enforcing" and "disabled", and the default is "enforcing".
 If "enforcing", an image pull will fail if a short name is used, but the results are ambiguous.
 If "disabled", the first result will be chosen.

@@ -1,0 +1,18 @@
+diff --git a/vendor/oras.land/oras-go/v2/registry/remote/auth/client.go b/vendor/oras.land/oras-go/v2/registry/remote/auth/client.go
+index 511afa844909bfd6e07ad39fd7c408df58089a5e..43ed817cf1acb6454922f5e17c341014388b0aaf 100644
+--- a/vendor/oras.land/oras-go/v2/registry/remote/auth/client.go
++++ b/vendor/oras.land/oras-go/v2/registry/remote/auth/client.go
+@@ -105,0 +106,4 @@ type Client struct {
++	// TokenClient is used for bearer token exchanges. If nil, Client is used.
++	// TokenClient is subject to the same realm and redirect checks as Client.
++	TokenClient *http.Client
++
+@@ -496,0 +501,5 @@ func (c *Client) sendTokenRequest(req *http.Request, registryURL *url.URL) (*htt
++	client := c.TokenClient
++	if client == nil {
++		client = c.client()
++	}
++
+@@ -498 +507 @@ func (c *Client) sendTokenRequest(req *http.Request, registryURL *url.URL) (*htt
+-	tokenClient.Client = realmRedirectGuard(c.client(), registryURL, c.BlockedRealmPrefixes)
++	tokenClient.Client = realmRedirectGuard(client, registryURL, c.BlockedRealmPrefixes)

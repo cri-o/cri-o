@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,8 +57,26 @@ func (s *Server) PullImage(
 	}
 
 	pullArgs.imageServer = defaultImageServer
+	runtimes, defaultRuntime := s.config.RuntimeHandlers()
+	native := s.NativeRootfs() != nil
+
+	requestedHandler := img.GetRuntimeHandler()
+	if native {
+		if requestedHandler == "" {
+			requestedHandler = defaultRuntime
+		} else if runtimes[requestedHandler] == nil {
+			return nil, fmt.Errorf("unknown image runtime handler %q", requestedHandler)
+		}
+	}
+
+	requested := runtimes[requestedHandler]
+	nativeRuntimePull := native && requested != nil && requested.RuntimePullImage
 
 	sc := req.GetSandboxConfig()
+	if nativeRuntimePull && sc == nil {
+		return nil, errors.New("native VM image pull requires a sandbox")
+	}
+
 	if sc != nil {
 		if sc.GetLinux() != nil {
 			pullArgs.sandboxCgroup = sc.GetLinux().GetCgroupParent()
@@ -93,19 +112,33 @@ func (s *Server) PullImage(
 					sbErr,
 				)
 			} else {
-				pullArgs.imageServer, sbErr = s.StorageImageServer(sb)
+				sandboxHandler := sb.RuntimeHandler()
+				if sandboxHandler == "" {
+					sandboxHandler = defaultRuntime
+				}
+
+				if native && img.GetRuntimeHandler() != "" && sandboxHandler != requestedHandler {
+					return nil, fmt.Errorf(
+						"image runtime handler %q does not match sandbox runtime handler %q",
+						requestedHandler,
+						sandboxHandler,
+					)
+				}
+
+				var sandboxImageServer storage.ImageServer
+
+				sandboxImageServer, sbErr = s.StorageImageServer(sb)
 				if sbErr != nil {
 					log.Debugf(ctx, "Failed to get image server for sandbox %s: %v", podID, sbErr)
+				} else {
+					pullArgs.imageServer = sandboxImageServer
 				}
 			}
 		}
 
 		// Double-check the runtime handler from the image spec.
 		// Warn if we use the default ImageServer when we should have a runtimePulled one.
-		runtimes, _ := s.config.RuntimeHandlers()
-
-		r, ok := runtimes[img.GetRuntimeHandler()]
-		if ok && r.RuntimePullImage && (err != nil || sbErr != nil) {
+		if requested != nil && requested.RuntimePullImage && (err != nil || sbErr != nil) {
 			log.Debugf(
 				ctx,
 				"Runtime handler for image %s is configured for runtime pull, but couldn't get the proper ImageServer",
@@ -125,6 +158,16 @@ func (s *Server) PullImage(
 		log.Debugf(ctx, "Error decoding authentication for image %s: %v", image, err)
 
 		return nil, err
+	}
+
+	if native {
+		authConfig := req.GetAuth()
+		if err := matchRegistryCredentials(image, authConfig.GetServerAddress()); err != nil {
+			return nil, err
+		}
+
+		pullArgs.credentials.IdentityToken = authConfig.GetIdentityToken()
+		pullArgs.registryToken = authConfig.GetRegistryToken()
 	}
 
 	// We use the server's pullOperationsInProgress to record which images are
@@ -216,8 +259,12 @@ func (s *Server) pullImage(ctx context.Context, pullArgs *pullArguments) (string
 	}
 
 	sourceCtx.DockerLogMirrorChoice = true // Add info level log of the pull source
-	if pullArgs.credentials.Username != "" {
+	if pullArgs.credentials.Username != "" || pullArgs.credentials.IdentityToken != "" {
 		sourceCtx.DockerAuthConfig = &pullArgs.credentials
+	}
+
+	if pullArgs.registryToken != "" {
+		sourceCtx.DockerBearerRegistryToken = pullArgs.registryToken
 	}
 
 	decryptConfig, err := getDecryptionKeys(s.config.DecryptionKeysPath)
@@ -281,6 +328,11 @@ func (s *Server) contextForNamespace(namespace string) (imageTypes.SystemContext
 	sysCtx := *s.config.SystemContext // A shallow copy we can modify
 
 	if namespace != "" {
+		if !filepath.IsLocal(namespace) || filepath.Base(namespace) != namespace ||
+			namespace == "." {
+			return sysCtx, fmt.Errorf("invalid namespace %q for signature policy lookup", namespace)
+		}
+
 		policyPath := filepath.Join(s.config.SignaturePolicyDir, namespace+".json")
 		if _, err := os.Stat(policyPath); err == nil {
 			sysCtx.SignaturePolicyPath = policyPath
@@ -599,6 +651,54 @@ func credentialsFromAuth(authConfig *types.AuthConfig) (imageTypes.DockerAuthCon
 		Username: username,
 		Password: password,
 	}, nil
+}
+
+func matchRegistryCredentials(image, address string) error {
+	if address == "" {
+		return nil
+	}
+
+	imageRef, err := reference.ParseNormalizedNamed(image)
+	if err != nil {
+		return err
+	}
+
+	if !strings.Contains(address, "://") {
+		address = "https://" + address
+	}
+
+	server, err := url.Parse(address)
+	if err != nil || server.User != nil || server.Hostname() == "" ||
+		strings.HasSuffix(server.Host, ":") {
+		return errors.New("invalid registry address in image credentials")
+	}
+
+	canonical := func(endpoint *url.URL) (host, port string) {
+		host = strings.ToLower(endpoint.Hostname())
+		port = endpoint.Port()
+
+		if server.Scheme == "https" && port == "443" {
+			port = ""
+		}
+
+		if port == "" {
+			switch host {
+			case "docker.io", "index.docker.io", "registry-1.docker.io":
+				host = "docker.io"
+			}
+		}
+
+		return host, port
+	}
+
+	serverHost, serverPort := canonical(server)
+	imageHost, imagePort := canonical(&url.URL{Host: reference.Domain(imageRef)})
+
+	if serverHost != imageHost || serverPort != imagePort {
+		return errors.New("image credentials are scoped to a different registry")
+	}
+
+	return nil
 }
 
 func decodeDockerAuth(s string) (user, password string, _ error) {

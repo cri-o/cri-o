@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	imageDigest "github.com/opencontainers/go-digest"
 	storagetypes "go.podman.io/storage"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 
@@ -45,11 +46,12 @@ func (s *Server) removeImage(ctx context.Context, imageRef string) (untagErr err
 
 	imageManager := s.StorageImageManager()
 
-	if matches := imageManager.HeuristicallyTryResolvingStringAsIDPrefix(
-		imageRef,
-	); len(
-		matches,
-	) > 0 {
+	matches, err := imageManager.ResolveImageIDPrefix(imageRef)
+	if err != nil {
+		return err
+	}
+
+	if len(matches) > 0 {
 		for _, match := range matches {
 			if err := s.volumeInUse(match.ID.IDStringForOutOfProcessConsumptionOnly()); err != nil {
 				return err
@@ -86,11 +88,18 @@ func (s *Server) removeImage(ctx context.Context, imageRef string) (untagErr err
 		return err
 	}
 
+	nativeStorage := s.NativeRootfs() != nil
+
 	potentialMatches, err := imageService.CandidatesForPotentiallyShortImageName(
 		s.config.SystemContext,
 		imageRef,
 	)
 	if err != nil {
+		if s.NativeRootfs() != nil &&
+			(len(imageRef) >= 3 && isHexString(imageRef) || imageDigest.Digest(imageRef).Validate() == nil) {
+			return s.removeArtifactAfterImageCleanup(ctx, imageService, imageRef)
+		}
+
 		return err
 	}
 
@@ -99,6 +108,10 @@ func (s *Server) removeImage(ctx context.Context, imageRef string) (untagErr err
 
 		status, statusErr = imageService.ImageStatusByName(s.config.SystemContext, name)
 		if statusErr != nil {
+			if nativeStorage && !errors.Is(statusErr, storagetypes.ErrImageUnknown) {
+				return statusErr
+			}
+
 			log.Warnf(ctx, "Error getting image status %s: %v", name, statusErr)
 
 			continue
@@ -129,6 +142,28 @@ func (s *Server) removeImage(ctx context.Context, imageRef string) (untagErr err
 		return untagErr
 	}
 
+	if deleted && nativeStorage {
+		return nil
+	}
+
+	return s.removeArtifactAfterImageCleanup(ctx, imageService, imageRef)
+}
+
+func (s *Server) removeArtifactAfterImageCleanup(
+	ctx context.Context,
+	service storage.ImageServer,
+	ref string,
+) error {
+	if native, ok := service.(interface{ RetryImageCleanup() error }); ok {
+		if err := native.RetryImageCleanup(); err != nil {
+			return err
+		}
+	}
+
+	return s.removeArtifact(ctx, ref)
+}
+
+func (s *Server) removeArtifact(ctx context.Context, imageRef string) error {
 	artifact, err := s.ArtifactStore().Status(ctx, imageRef)
 	if errors.Is(err, ociartifact.ErrNotFound) {
 		return nil
@@ -145,14 +180,11 @@ func (s *Server) removeImage(ctx context.Context, imageRef string) (untagErr err
 	if err := s.ArtifactStore().
 		Remove(ctx, imageRef); err != nil &&
 		!errors.Is(err, ociartifact.ErrNotFound) {
-		log.Errorf(ctx, "Unable to remove artifact: %v", err)
-	}
+		if s.NativeRootfs() != nil {
+			return fmt.Errorf("remove native artifact: %w", err)
+		}
 
-	if errors.Is(statusErr, storagetypes.ErrNotAnImage) {
-		// The RemoveImage RPC is idempotent, and must not return an
-		// error if the image has already been removed. Ref:
-		// https://github.com/kubernetes/cri-api/blob/c20fa40/pkg/apis/runtime/v1/api.proto#L156-L157
-		return nil
+		log.Errorf(ctx, "Unable to remove artifact: %v", err)
 	}
 
 	return nil

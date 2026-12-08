@@ -133,9 +133,15 @@ type Config struct {
 	TracingConfig
 	StatsConfig
 
-	Comment          string
-	singleConfigPath string // Path to the single config file
-	dropInConfigDir  string // Path to the drop-in config files
+	NativeStore          NativeStoreConfig
+	Comment              string
+	singleConfigPath     string // Path to the single config file
+	dropInConfigDir      string // Path to the drop-in config files
+	imageStoreConfigured bool   // An explicit empty imagestore disables a separate image store.
+	configuredOptions    map[string]bool
+
+	nativeRegistryPathDefaulted bool
+	nativeRegistryDirDefaulted  bool
 
 	NRI           *nri.Config
 	SystemContext *types.SystemContext
@@ -193,6 +199,9 @@ const (
 
 // RootConfig represents the root of the "crio" TOML config table.
 type RootConfig struct {
+	// ImageBackend selects the implementation of image and root filesystem storage.
+	ImageBackend ImageBackend `toml:"image_backend"`
+
 	// Root is a path to the "root directory" where data not
 	// explicitly handled by other options will be stored.
 	Root string `toml:"root"`
@@ -242,6 +251,10 @@ type RootConfig struct {
 
 // GetStore returns the container storage for a given configuration.
 func (c *RootConfig) GetStore() (storage.Store, error) {
+	if err := c.RequireLegacyStorage(); err != nil {
+		return nil, err
+	}
+
 	return storage.GetStore(storage.StoreOptions{
 		RunRoot:            c.RunRoot,
 		GraphRoot:          c.Root,
@@ -744,6 +757,13 @@ type RuntimeConfig struct {
 
 // ImageConfig represents the "crio.image" TOML config table.
 type ImageConfig struct {
+	// RegistriesConf and RegistriesConfDir select registry rules for native pulls.
+	RegistriesConf    string `toml:"registries_conf"`
+	RegistriesConfDir string `toml:"registries_conf_dir"`
+
+	// MaxParallelLayerDownloads bounds native layer transfers per pull.
+	MaxParallelLayerDownloads int `toml:"max_parallel_layer_downloads"`
+
 	// DefaultTransport is a value we prefix to image names that fail to
 	// validate source references.
 	DefaultTransport string `toml:"default_transport"`
@@ -974,6 +994,7 @@ type tomlConfig struct {
 	Crio struct {
 		RootConfig
 
+		Store             NativeStoreConfig                 `toml:"store"`
 		API               struct{ APIConfig }               `toml:"api"`
 		Runtime           struct{ RuntimeConfig }           `toml:"runtime"`
 		CheckpointRestore struct{ CheckpointRestoreConfig } `toml:"checkpoint_restore"`
@@ -999,6 +1020,7 @@ func (t *tomlConfig) SetSystemContext(c *Config) {
 func (t *tomlConfig) toConfig(c *Config) {
 	c.Comment = "# "
 	c.RootConfig = t.Crio.RootConfig
+	c.NativeStore = t.Crio.Store
 	c.APIConfig = t.Crio.API.APIConfig
 	c.RuntimeConfig = t.Crio.Runtime.RuntimeConfig
 	c.CheckpointRestoreConfig = t.Crio.CheckpointRestore.CheckpointRestoreConfig
@@ -1013,6 +1035,7 @@ func (t *tomlConfig) toConfig(c *Config) {
 
 func (t *tomlConfig) fromConfig(c *Config) {
 	t.Crio.RootConfig = c.RootConfig
+	t.Crio.Store = c.NativeStore
 	t.Crio.API.APIConfig = c.APIConfig
 	t.Crio.Runtime.RuntimeConfig = c.RuntimeConfig
 	t.Crio.CheckpointRestore.CheckpointRestoreConfig = c.CheckpointRestoreConfig
@@ -1067,7 +1090,7 @@ func (c *Config) UpdateFromDropInFile(ctx context.Context, path string) error {
 	t := new(tomlConfig)
 	t.fromConfig(c)
 
-	_, err = toml.Decode(string(data), t)
+	metadata, err := toml.Decode(string(data), t)
 	if err != nil {
 		return fmt.Errorf("unable to decode configuration %v: %w", path, err)
 	}
@@ -1089,6 +1112,8 @@ func (c *Config) UpdateFromDropInFile(ctx context.Context, path string) error {
 	}
 
 	t.toConfig(c)
+	c.imageStoreConfigured = c.imageStoreConfigured || metadata.IsDefined("crio", "imagestore")
+	c.recordConfiguredOptions(metadata.Keys())
 
 	return nil
 }
@@ -1186,11 +1211,21 @@ func (c *Config) ToBytes() ([]byte, error) {
 
 // DefaultConfig returns the default configuration for crio.
 func DefaultConfig() (*Config, error) {
-	storeOpts, err := storage.DefaultStoreOptions()
+	c, err := DefaultConfigWithoutStorage()
 	if err != nil {
 		return nil, err
 	}
 
+	if err := c.ApplyStorageDefaults(); err != nil {
+		return nil, err
+	}
+
+	return c, nil
+}
+
+// DefaultConfigWithoutStorage prepares the configuration for parsing without
+// loading the host's storage configuration.
+func DefaultConfigWithoutStorage() (*Config, error) {
 	cgroupManager := cgmgr.New()
 
 	ua, err := useragent.Get()
@@ -1203,13 +1238,12 @@ func DefaultConfig() (*Config, error) {
 		SystemContext: &types.SystemContext{
 			DockerRegistryUserAgent: ua,
 		},
+		NativeStore: NativeStoreConfig{
+			Root:    defaultNativeRoot,
+			RunRoot: defaultNativeRunRoot,
+		},
 		RootConfig: RootConfig{
-			Root:              storeOpts.GraphRoot,
-			RunRoot:           storeOpts.RunRoot,
-			ImageStore:        storeOpts.ImageStore,
-			Storage:           storeOpts.GraphDriverName,
-			StorageOptions:    storeOpts.GraphDriverOptions,
-			pullOptions:       storeOpts.PullOptions,
+			ImageBackend:      ImageBackendLegacy,
 			LogDir:            "/var/log/crio/pods",
 			VersionFile:       CrioVersionPathTmp,
 			CleanShutdownFile: CrioCleanShutdownFile,
@@ -1231,16 +1265,19 @@ func DefaultConfig() (*Config, error) {
 			ContainerLevelEnabled: ContainerCheckpointRestoreLevelCheckpointOnly,
 		},
 		ImageConfig: ImageConfig{
-			DefaultTransport:        "docker://",
-			PauseImage:              DefaultPauseImage,
-			PauseCommand:            "/pause",
-			ImageVolumes:            ImageVolumesMkdir,
-			SignaturePolicyDir:      "/etc/crio/policies",
-			PullProgressTimeout:     0,
-			OCIArtifactMountSupport: true,
-			ShortNameMode:           "enforcing",
-			NamespacedAuthDir:       cpConfig.AuthDir,
-			SecurityProfileMaxSize:  DefaultSecurityProfileMaxSize,
+			RegistriesConf:            defaultNativeRegistries,
+			RegistriesConfDir:         defaultNativeRegistryDir,
+			MaxParallelLayerDownloads: defaultNativeParallelLayerDownloads,
+			DefaultTransport:          defaultImageTransport,
+			PauseImage:                DefaultPauseImage,
+			PauseCommand:              "/pause",
+			ImageVolumes:              ImageVolumesMkdir,
+			SignaturePolicyDir:        "/etc/crio/policies",
+			PullProgressTimeout:       0,
+			OCIArtifactMountSupport:   true,
+			ShortNameMode:             defaultShortNameMode,
+			NamespacedAuthDir:         cpConfig.AuthDir,
+			SecurityProfileMaxSize:    DefaultSecurityProfileMaxSize,
 		},
 		NetworkConfig: NetworkConfig{
 			NetworkDir: cniConfigDir,
@@ -1279,8 +1316,8 @@ func DefaultRuntimeConfig(cgroupManager cgmgr.CgroupManager) *RuntimeConfig {
 		PidsLimit:                   DefaultPidsLimit,
 		ContainerExitsDir:           containerExitsDir,
 		ContainerAttachSocketDir:    ContainerAttachSocketDir,
-		MinimumMappableUID:          -1,
-		MinimumMappableGID:          -1,
+		MinimumMappableUID:          defaultMinimumMappableID,
+		MinimumMappableGID:          defaultMinimumMappableID,
 		LogSizeMax:                  DefaultLogSizeMax,
 		CtrStopTimeout:              defaultCtrStopTimeout,
 		DefaultCapabilities:         capabilities.Default(),
@@ -1309,6 +1346,21 @@ func DefaultRuntimeConfig(cgroupManager cgmgr.CgroupManager) *RuntimeConfig {
 // execution checks. It returns an `error` on validation failure, otherwise
 // `nil`.
 func (c *Config) Validate(onExecution bool) error {
+	return c.validateConfig(onExecution, true)
+}
+
+// ValidateBeforeBackendTeardown leaves the socket and process-wide SELinux setting
+// intact while the daemon locks its instance and restores the previous backend.
+func (c *Config) ValidateBeforeBackendTeardown() error {
+	return c.validateConfig(true, false)
+}
+
+func (c *Config) validateConfig(onExecution, prepareDaemon bool) error {
+	backend, err := c.ResolveImageBackend()
+	if err != nil {
+		return err
+	}
+
 	switch c.ImageVolumes {
 	case ImageVolumesMkdir:
 	case ImageVolumesIgnore:
@@ -1321,6 +1373,17 @@ func (c *Config) Validate(onExecution bool) error {
 		if err := node.ValidateConfig(); err != nil {
 			return err
 		}
+
+		if backend == ImageBackendNative {
+			// Native storage does its own restore and reclamation.
+			c.InternalRepair = false
+			c.InternalWipe = false
+			c.CleanShutdownFile = ""
+
+			// Native storage only uses user namespace mappings supplied by the kubelet.
+			c.UIDMappings, c.GIDMappings = "", ""
+			c.MinimumMappableUID, c.MinimumMappableGID = defaultMinimumMappableID, defaultMinimumMappableID
+		}
 	}
 
 	if err := c.RootConfig.Validate(onExecution); err != nil {
@@ -1329,7 +1392,11 @@ func (c *Config) Validate(onExecution bool) error {
 
 	c.streamEnableTLS = c.StreamEnableTLS
 
-	if err := c.RuntimeConfig.Validate(c.SystemContext, onExecution); err != nil {
+	if err := c.validate(
+		c.SystemContext,
+		onExecution,
+		backend == ImageBackendLegacy,
+	); err != nil {
 		return fmt.Errorf("validating runtime config: %w", err)
 	}
 
@@ -1360,7 +1427,17 @@ func (c *Config) Validate(onExecution bool) error {
 		}
 	}
 
-	if err := c.ImageConfig.Validate(onExecution); err != nil {
+	imageConfig := c.ImageConfig
+	if backend == ImageBackendNative {
+		imageConfig.ShortNameMode = ""
+		if imageConfig.MaxParallelLayerDownloads < 1 {
+			return errors.New(
+				"max_parallel_layer_downloads must be positive for the native backend",
+			)
+		}
+	}
+
+	if err := imageConfig.Validate(onExecution); err != nil {
 		return fmt.Errorf("validating image config: %w", err)
 	}
 
@@ -1368,11 +1445,11 @@ func (c *Config) Validate(onExecution bool) error {
 		return fmt.Errorf("validating network config: %w", err)
 	}
 
-	if err := c.APIConfig.Validate(onExecution); err != nil {
+	if err := c.APIConfig.Validate(onExecution && prepareDaemon); err != nil {
 		return fmt.Errorf("validating api config: %w", err)
 	}
 
-	if !c.SELinux {
+	if prepareDaemon && !c.SELinux {
 		selinux.SetDisabled()
 	}
 
@@ -1495,12 +1572,21 @@ func RemoveUnusedSocket(path string) error {
 // `nil`.
 func (c *RootConfig) Validate(onExecution bool) error {
 	if onExecution {
+		backend, err := c.ResolveImageBackend()
+		if err != nil {
+			return err
+		}
+
 		if !filepath.IsAbs(c.LogDir) {
 			return errors.New("log_dir is not an absolute path")
 		}
 
 		if err := os.MkdirAll(c.LogDir, 0o700); err != nil {
 			return fmt.Errorf("invalid log_dir: %w", err)
+		}
+
+		if backend == ImageBackendNative {
+			return nil
 		}
 
 		store, err := c.GetStore()
@@ -1530,6 +1616,13 @@ func (c *RootConfig) CleanShutdownSupportedFileName() string {
 // execution checks. It returns an `error` on validation failure, otherwise
 // `nil`.
 func (c *RuntimeConfig) Validate(systemContext *types.SystemContext, onExecution bool) error {
+	return c.validate(systemContext, onExecution, true)
+}
+
+func (c *RuntimeConfig) validate(
+	systemContext *types.SystemContext,
+	onExecution, loadLegacyRegistries bool,
+) error {
 	if c.MinInjectedGOMAXPROCS < 0 {
 		return fmt.Errorf("min_injected_gomaxprocs must be >= 0, got %d", c.MinInjectedGOMAXPROCS)
 	}
@@ -1611,9 +1704,10 @@ func (c *RuntimeConfig) Validate(systemContext *types.SystemContext, onExecution
 			return fmt.Errorf("runtime validation: %w", err)
 		}
 
-		// Validate the system registries configuration
-		if _, err := sysregistriesv2.GetRegistries(systemContext); err != nil {
-			return fmt.Errorf("invalid registries: %w", err)
+		if loadLegacyRegistries {
+			if _, err := sysregistriesv2.GetRegistries(systemContext); err != nil {
+				return fmt.Errorf("invalid registries: %w", err)
+			}
 		}
 
 		// we should use a hooks directory if

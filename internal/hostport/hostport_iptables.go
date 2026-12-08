@@ -28,7 +28,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/mattn/go-shellwords"
 	"github.com/sirupsen/logrus"
+	v1 "k8s.io/api/core/v1"
 	utilexec "k8s.io/utils/exec"
 
 	utiliptables "github.com/cri-o/cri-o/internal/iptables"
@@ -158,7 +160,15 @@ func (hm *hostportManagerIPTables) Add(
 	return hm.syncIPTables(append(natChains.Bytes(), natRules.Bytes()...))
 }
 
-func (hm *hostportManagerIPTables) Remove(id string, hostportMappings []*PortMapping) (err error) {
+func (hm *hostportManagerIPTables) Remove(id string, hostportMappings []*PortMapping) error {
+	return hm.remove(id, hostportMappings, false)
+}
+
+func (hm *hostportManagerIPTables) remove(
+	id string,
+	hostportMappings []*PortMapping,
+	recoverMappings bool,
+) (err error) {
 	// Ensure atomicity for iptables operations
 	hm.mu.Lock()
 	defer hm.mu.Unlock()
@@ -170,6 +180,13 @@ func (hm *hostportManagerIPTables) Remove(id string, hostportMappings []*PortMap
 	existingChains, existingRules, err = getExistingHostportIPTablesRules(hm.iptables)
 	if err != nil {
 		return err
+	}
+
+	if recoverMappings {
+		hostportMappings, err = mappingsFromRules(id, existingRules)
+		if err != nil {
+			return err
+		}
 	}
 
 	// Gather target hostport chains for removal
@@ -218,6 +235,77 @@ func (hm *hostportManagerIPTables) Remove(id string, hostportMappings []*PortMap
 	writeLine(natRules, "COMMIT")
 
 	return hm.syncIPTables(append(natChains.Bytes(), natRules.Bytes()...))
+}
+
+// A legacy iptables chain name includes a hash of the sandbox ID, protocol,
+// port and original host address. Match the hash before removing any chain.
+func mappingsFromRules(id string, rules []string) ([]*PortMapping, error) {
+	type hostportJump struct {
+		chain   string
+		mapping PortMapping
+	}
+
+	var jumps []hostportJump
+
+	destinations := make(map[string]string)
+
+	for _, rule := range rules {
+		fields, err := shellwords.Parse(rule)
+		if err != nil {
+			return nil, fmt.Errorf("parse hostport rule: %w", err)
+		}
+
+		if len(fields) < 3 || fields[0] != "-A" {
+			continue
+		}
+
+		chain := fields[1]
+		options := make(map[string]string)
+
+		for i := 2; i < len(fields)-1; i++ {
+			switch fields[i] {
+			case "-d", "-j", "-p", "--dport", "--comment":
+				options[fields[i]] = fields[i+1]
+				i++
+			}
+		}
+
+		switch {
+		case chain == string(kubeHostportsChain) && strings.HasPrefix(options["-j"], kubeHostportChainPrefix):
+			port, err := strconv.ParseUint(options["--dport"], 10, 16)
+			if err != nil {
+				continue
+			}
+
+			jumps = append(jumps, hostportJump{chain: options["-j"], mapping: PortMapping{
+				HostPort: int32(port), Protocol: v1.Protocol(strings.ToUpper(options["-p"])),
+			}})
+		case strings.HasPrefix(chain, kubeHostportChainPrefix) && options["-j"] == "DNAT":
+			destinations[chain], _, _ = strings.Cut(options["-d"], "/")
+		}
+	}
+
+	var mappings []*PortMapping
+
+	for _, jump := range jumps {
+		hosts := []string{destinations[jump.chain]}
+		if hosts[0] == "" {
+			hosts = append(hosts, "0.0.0.0", "::")
+		}
+
+		for _, host := range hosts {
+			mapping := jump.mapping
+
+			mapping.HostIP = host
+			if string(getHostportChain(kubeHostportChainPrefix, id, &mapping)) == jump.chain {
+				mappings = append(mappings, &mapping)
+
+				break
+			}
+		}
+	}
+
+	return mappings, nil
 }
 
 // syncIPTables executes iptables-restore with given lines.

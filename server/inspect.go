@@ -19,6 +19,7 @@ import (
 	"github.com/cri-o/cri-o/internal/lib/sandbox"
 	"github.com/cri-o/cri-o/internal/log"
 	"github.com/cri-o/cri-o/internal/oci"
+	"github.com/cri-o/cri-o/internal/storage"
 	"github.com/cri-o/cri-o/pkg/types"
 	"github.com/cri-o/cri-o/utils"
 )
@@ -46,13 +47,41 @@ func (s *Server) getIDMappingsInfo() types.IDMappings {
 }
 
 func (s *Server) getInfo() types.CrioInfo {
-	return types.CrioInfo{
-		StorageDriver:     s.config.Storage,
-		StorageRoot:       s.config.Root,
-		StorageImage:      s.config.ImageStore,
-		CgroupDriver:      s.config.CgroupManager().Name(),
-		DefaultIDMappings: s.getIDMappingsInfo(),
+	driver, imageRoot := s.config.Storage, s.config.ImageStore
+
+	var registryReloadError, policyReloadError string
+
+	if s.NativeRootfs() != nil {
+		driver, imageRoot = "overlay", s.config.NativeStore.ImageStore
+		if imageService, err := s.StorageImageServer(nil); err == nil {
+			registryReloadError = storage.NativeRegistryReloadError(
+				imageService,
+				s.config.SystemContext,
+			)
+			policyReloadError = storage.NativePolicyReloadError(
+				imageService,
+				s.config.SystemContext,
+			)
+		}
 	}
+
+	return types.CrioInfo{
+		StorageDriver:       driver,
+		StorageRoot:         s.imageStateRoot(),
+		StorageImage:        imageRoot,
+		CgroupDriver:        s.config.CgroupManager().Name(),
+		DefaultIDMappings:   s.getIDMappingsInfo(),
+		RegistryReloadError: registryReloadError,
+		PolicyReloadError:   policyReloadError,
+	}
+}
+
+func (s *Server) imageStateRoot() string {
+	if s.NativeRootfs() != nil {
+		return s.config.NativeStore.Root
+	}
+
+	return s.config.Root
 }
 
 var (

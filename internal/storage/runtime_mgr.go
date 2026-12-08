@@ -90,13 +90,22 @@ func GetRuntimeServiceManager(
 		return nil, errors.New("failed to assert runtimeService type")
 	}
 
+	return NewRuntimeServiceManager(ctx, runtimeSvc, imageServiceMgr, serverConfig), nil
+}
+
+func NewRuntimeServiceManager(
+	ctx context.Context,
+	service RuntimeServer,
+	imageServiceMgr *ImageServiceManager,
+	cfg *config.Config,
+) *RuntimeServiceManager {
 	return &RuntimeServiceManager{
-		serverConfig:     serverConfig,
-		runtimeService:   runtimeSvc,
+		serverConfig:     cfg,
+		runtimeService:   service,
 		imageServiceMgr:  imageServiceMgr,
 		ctx:              ctx,
 		runtimeServiceRP: make(map[string]RuntimeServer),
-	}, nil
+	}
 }
 
 func (m *RuntimeServiceManager) SetStorageRuntimeServer(server RuntimeServer) {

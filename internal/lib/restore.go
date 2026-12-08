@@ -6,9 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	metadata "github.com/checkpoint-restore/checkpointctl/lib"
 	"github.com/checkpoint-restore/go-criu/v8/stats"
+	rspec "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/opencontainers/runtime-tools/generate"
 	"github.com/sirupsen/logrus"
 	"go.podman.io/common/pkg/crutils"
@@ -18,6 +20,7 @@ import (
 	"github.com/cri-o/cri-o/internal/config/seccomp"
 	"github.com/cri-o/cri-o/internal/log"
 	"github.com/cri-o/cri-o/internal/oci"
+	"github.com/cri-o/cri-o/internal/storage"
 )
 
 // ContainerRestore restores a checkpointed container.
@@ -54,13 +57,23 @@ func (c *ContainerServer) ContainerRestore(
 		return "", fmt.Errorf("failed to lookup sandbox %s: %w", ctr.Sandbox(), err)
 	}
 
-	imageService, err := c.StorageImageServer(sb)
-	if err != nil {
-		return "", fmt.Errorf("failed to get image service for sandbox %s: %w", sb.ID(), err)
+	var (
+		imageService storage.ImageServer
+		mountPoint   string
+	)
+
+	if c.nativeRootfs != nil {
+		mountPoint, err = c.nativeRootfs.StartContainer(ctr.ID())
+	} else {
+		imageService, err = c.StorageImageServer(sb)
+		if err != nil {
+			return "", fmt.Errorf("failed to get image service for sandbox %s: %w", sb.ID(), err)
+		}
+
+		// During checkpointing the container is unmounted. This mounts the container again.
+		mountPoint, err = imageService.GetStore().Mount(ctr.ID(), ctrSpec.Config.Linux.MountLabel)
 	}
 
-	// During checkpointing the container is unmounted. This mounts the container again.
-	mountPoint, err := imageService.GetStore().Mount(ctr.ID(), ctrSpec.Config.Linux.MountLabel)
 	if err != nil {
 		log.Debugf(ctx, "Failed to mount container %q: %v", ctr.ID(), err)
 
@@ -76,7 +89,16 @@ func (c *ContainerServer) ContainerRestore(
 	)
 
 	if ctr.RestoreArchivePath() != "" || ctr.RestoreStorageImageID() != nil {
-		if ctr.RestoreStorageImageID() != nil {
+		switch {
+		case c.nativeRootfs != nil:
+			if err := extractNativeCheckpoint(
+				ctr.RestoreArchivePath(),
+				ctr.Dir(),
+				nativeCheckpointPayload,
+			); err != nil {
+				return "", err
+			}
+		case ctr.RestoreStorageImageID() != nil:
 			log.Debugf(ctx, "Restoring from %v", ctr.RestoreStorageImageID())
 			// This is not out-of-process, but it is at least out of the CRI-O codebase; containers/storage uses raw strings.
 			imageMountPoint, err := imageService.GetStore().
@@ -119,7 +141,7 @@ func (c *ContainerServer) ContainerRestore(
 					logrus.Debugf("Can't import '%s' from checkpoint image", name)
 				}
 			}
-		} else {
+		default:
 			if err := crutils.CRImportCheckpointWithoutConfig(
 				ctr.Dir(),
 				ctr.RestoreArchivePath(),
@@ -156,87 +178,8 @@ func (c *ContainerServer) ContainerRestore(
 			}
 		}
 
-		_, err = os.Stat(filepath.Join(ctr.Dir(), "bind.mounts"))
-		if err == nil {
-			// If the file does not exist we assume it is an older checkpoint archive
-			// without this type of file and we just ignore it. Possible failures are
-			// caught in the next block.
-			var externalBindMounts []ExternalBindMount
-
-			_, err := metadata.ReadJSONFile(&externalBindMounts, ctr.Dir(), "bind.mounts")
-			if err != nil {
-				return "", err
-			}
-
-			for _, e := range externalBindMounts {
-				if func() bool {
-					for _, m := range ctrSpec.Config.Mounts {
-						if (m.Destination == e.Destination) && (m.Source != e.Source) {
-							// If the source differs this means that the external mount
-							// source has already been fixed up earlier by the restore
-							// code and no need to deal with it here.
-							// Good example is the /etc/resolv.conf bind mount is now
-							// pointing to the new /etc/resolv.conf of the new pod.
-							return true
-						}
-					}
-
-					return false
-				}() {
-					continue
-				}
-
-				_, err = os.Lstat(e.Source)
-				if err != nil {
-					// Even if this looks suspicious it is was CRI-O does during
-					// container create. For each missing bind mount source CRI-O
-					// creates a directory. For restore that is problematic as
-					// CRIU will fail to bind mount a directory on a file.
-					// Therefore during restore CRI-O does not create a directory
-					// for each missing bind mount source. We track external bind
-					// mounts in the checkpoint archive and can now recreate missing
-					// files or directories.
-					// This is especially useful if restoring a Kubernetes container
-					// outside of Kubernetes.
-					if e.FileType == "directory" {
-						if err := os.MkdirAll(e.Source, os.FileMode(e.Permissions)); err != nil {
-							return "", fmt.Errorf(
-								"failed to recreate directory %q for container %s: %w",
-								e.Source,
-								ctr.ID(),
-								err,
-							)
-						}
-					} else {
-						if err := os.MkdirAll(filepath.Dir(e.Source), 0o700); err != nil {
-							return "", err
-						}
-
-						source, err := os.OpenFile(
-							e.Source,
-							os.O_RDONLY|os.O_CREATE,
-							os.FileMode(e.Permissions),
-						)
-						if err != nil {
-							return "", fmt.Errorf(
-								"failed to recreate file %q for container %s: %w",
-								e.Source,
-								ctr.ID(),
-								err,
-							)
-						}
-
-						source.Close()
-					}
-
-					log.Debugf(
-						ctx,
-						"Created missing external bind mount %q %q\n",
-						e.FileType,
-						e.Source,
-					)
-				}
-			}
+		if err := c.restoreCheckpointBindMounts(ctx, ctr, ctrSpec.Config); err != nil {
+			return "", err
 		}
 
 		for _, m := range ctrSpec.Config.Mounts {
@@ -331,6 +274,12 @@ func (c *ContainerServer) ContainerRestore(
 	}
 
 	if !opts.Keep {
+		if c.nativeRootfs != nil {
+			if err := os.Remove(ctr.RestoreArchivePath()); err != nil {
+				log.Warnf(ctx, "Removing private checkpoint input for %s: %v", ctr.ID(), err)
+			}
+		}
+
 		// Delete all checkpoint related files. At this point, in theory, all files
 		// should exist. Still ignoring errors for now as the container should be
 		// restored and running. Not erroring out just because some cleanup operation
@@ -378,12 +327,123 @@ func (c *ContainerServer) ContainerRestore(
 }
 
 func (c *ContainerServer) restoreFileSystemChanges(ctr *oci.Container, mountPoint string) error {
+	if c.nativeRootfs != nil {
+		return applyNativeCheckpointChanges(ctr.Dir(), mountPoint)
+	}
+
 	if err := crutils.CRApplyRootFsDiffTar(ctr.Dir(), mountPoint); err != nil {
 		return err
 	}
 
 	if err := crutils.CRRemoveDeletedFiles(ctr.ID(), ctr.Dir(), mountPoint); err != nil {
 		return err
+	}
+
+	return nil
+}
+
+func (c *ContainerServer) restoreCheckpointBindMounts(
+	ctx context.Context, ctr *oci.Container, spec *rspec.Spec,
+) error {
+	_, err := os.Stat(filepath.Join(ctr.Dir(), "bind.mounts"))
+	if err == nil {
+		// If the file does not exist we assume it is an older checkpoint archive
+		// without this type of file and we just ignore it. Possible failures are
+		// caught in the next block.
+		var externalBindMounts []ExternalBindMount
+
+		if c.nativeRootfs != nil {
+			err = ReadNativeCheckpointJSON(ctr.Dir(), "bind.mounts", &externalBindMounts)
+		} else {
+			_, err = metadata.ReadJSONFile(&externalBindMounts, ctr.Dir(), "bind.mounts")
+		}
+
+		if err != nil {
+			return err
+		}
+
+		for _, e := range externalBindMounts {
+			if c.nativeRootfs != nil &&
+				!slices.ContainsFunc(spec.Mounts, func(m rspec.Mount) bool {
+					return m.Type == bindMount &&
+						m.Destination == e.Destination &&
+						m.Source == e.Source
+				}) {
+				continue
+			}
+
+			if func() bool {
+				for _, m := range spec.Mounts {
+					if (m.Destination == e.Destination) && (m.Source != e.Source) {
+						// If the source differs this means that the external mount
+						// source has already been fixed up earlier by the restore
+						// code and no need to deal with it here.
+						// Good example is the /etc/resolv.conf bind mount is now
+						// pointing to the new /etc/resolv.conf of the new pod.
+						return true
+					}
+				}
+
+				return false
+			}() {
+				continue
+			}
+
+			_, err = os.Lstat(e.Source)
+			if c.nativeRootfs != nil && err != nil && !os.IsNotExist(err) {
+				return err
+			}
+
+			if err != nil {
+				// Even if this looks suspicious it is was CRI-O does during
+				// container create. For each missing bind mount source CRI-O
+				// creates a directory. For restore that is problematic as
+				// CRIU will fail to bind mount a directory on a file.
+				// Therefore during restore CRI-O does not create a directory
+				// for each missing bind mount source. We track external bind
+				// mounts in the checkpoint archive and can now recreate missing
+				// files or directories.
+				// This is especially useful if restoring a Kubernetes container
+				// outside of Kubernetes.
+				if e.FileType == "directory" {
+					if err := os.MkdirAll(e.Source, os.FileMode(e.Permissions)); err != nil {
+						return fmt.Errorf(
+							"failed to recreate directory %q for container %s: %w",
+							e.Source,
+							ctr.ID(),
+							err,
+						)
+					}
+				} else {
+					if err := os.MkdirAll(filepath.Dir(e.Source), 0o700); err != nil {
+						return err
+					}
+
+					source, err := os.OpenFile(
+						e.Source,
+						os.O_RDONLY|os.O_CREATE,
+						os.FileMode(e.Permissions),
+					)
+					if err != nil {
+						return fmt.Errorf(
+							"failed to recreate file %q for container %s: %w",
+							e.Source,
+							ctr.ID(),
+							err,
+						)
+					}
+
+					source.Close()
+				}
+
+				log.Debugf(
+					ctx,
+					"Created missing external bind mount %q %q\n",
+					e.FileType,
+					e.Source,
+				)
+			}
+		}
 	}
 
 	return nil

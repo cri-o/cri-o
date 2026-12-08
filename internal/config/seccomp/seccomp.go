@@ -18,12 +18,12 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"go.podman.io/common/pkg/seccomp"
-	imagetypes "go.podman.io/image/v5/types"
 	json "github.com/json-iterator/go"
 	rspec "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/opencontainers/runtime-tools/generate"
 	"github.com/sirupsen/logrus"
+	"go.podman.io/common/pkg/seccomp"
+	imagetypes "go.podman.io/image/v5/types"
 	"golang.org/x/sys/unix"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 	spmseccomp "sigs.k8s.io/security-profiles-merger/seccomp"
@@ -185,7 +185,8 @@ func validateSyscallIndex(prof *seccomp.Seccomp, name string, parentStructIndex,
 		`The default internal seccomp policy has been changed, and CRI-O can't adjust some risky syscalls.
 You are likely seeing this error because "go.podman.io/common/pkg/seccomp" was updated.
 Please contact the developers or change "DefaultProfile()" in "internal/config/seccomp/seccomp.go"
-to match the updated policy as per the following hint: %s`, msg,
+to match the updated policy as per the following hint: %s`,
+		msg,
 	)
 }
 
@@ -488,7 +489,10 @@ func (c *Config) LoadBaselineProfile(profilePath string, withProfile bool) error
 	// OCI profiles become unsupported with it.
 	if state.configured == nil || withProfile {
 		if err := validateBaseline(c.Profile(), true); err != nil {
-			logrus.Warnf("The seccomp profile is not a valid baseline, OCI artifact profiles are unsupported: %v", err)
+			logrus.Warnf(
+				"The seccomp profile is not a valid baseline, OCI artifact profiles are unsupported: %v",
+				err,
+			)
 
 			state.err = fmt.Errorf("invalid seccomp profile as baseline: %w", err)
 		}
@@ -618,17 +622,30 @@ func (c *Config) Setup(
 	// Specifically set profile fields always have a higher priority than OCI artifact annotations
 	// TODO(sgrunert): allow merging OCI artifact profiles with security context ones.
 	if profileField == nil || profileField.ProfileType == types.SecurityProfile_Unconfined {
-		store, err := seccompociartifact.New(graphRoot, sys)
+		store, err := annotationProfileStore(graphRoot, sys, ociProfiles)
 		if err != nil {
 			return nil, "", fmt.Errorf("create OCI artifact seccomp profile store: %w", err)
 		}
-		ociArtifactProfile, err := store.TryPull(ctx, containerName, sandboxAnnotations, imageAnnotations)
+
+		ociArtifactProfile, err := store.TryPull(
+			ctx,
+			containerName,
+			sandboxAnnotations,
+			imageAnnotations,
+		)
 		if err != nil {
 			return nil, "", fmt.Errorf("try to pull OCI artifact seccomp profile: %w", err)
 		}
 
 		if ociArtifactProfile != nil {
-			notifier, err := c.applyProfileFromBytes(ctx, ociArtifactProfile, msgChan, containerID, sandboxAnnotations, specGenerator)
+			notifier, err := c.applyProfileFromBytes(
+				ctx,
+				ociArtifactProfile,
+				msgChan,
+				containerID,
+				sandboxAnnotations,
+				specGenerator,
+			)
 			if err != nil {
 				return nil, "", fmt.Errorf("apply profile from bytes: %w", err)
 			}
@@ -703,12 +720,37 @@ func (c *Config) Setup(
 		)
 	}
 
-	notifier, err := c.applyProfileFromBytes(ctx, file, msgChan, containerID, sandboxAnnotations, specGenerator)
+	notifier, err := c.applyProfileFromBytes(
+		ctx,
+		file,
+		msgChan,
+		containerID,
+		sandboxAnnotations,
+		specGenerator,
+	)
 	if err != nil {
 		return nil, "", fmt.Errorf("apply profile from bytes: %w", err)
 	}
 
 	return notifier, localhostRef, nil
+}
+
+func annotationProfileStore(
+	graphRoot string,
+	sys *imagetypes.SystemContext,
+	profiles OCIProfiles,
+) (*seccompociartifact.SeccompOCIArtifact, error) {
+	type annotationProfiles interface {
+		AnnotationPuller() func(context.Context, string) ([]byte, error)
+	}
+
+	if scoped, ok := profiles.(annotationProfiles); ok {
+		if pull := scoped.AnnotationPuller(); pull != nil {
+			return seccompociartifact.NewWithPuller(pull), nil
+		}
+	}
+
+	return seccompociartifact.New(graphRoot, sys)
 }
 
 // Setup can be used to setup the seccomp profile.

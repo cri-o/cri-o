@@ -243,8 +243,8 @@ func mockNewServer() {
 	gomock.InOrder(
 		cniPluginMock.EXPECT().StatusWithContext(gomock.Any()).Return(nil),
 		libMock.EXPECT().GetData().Times(2).Return(serverConfig),
-		libMock.EXPECT().GetStore().Return(storeMock, nil),
 		libMock.EXPECT().GetData().Return(serverConfig),
+		libMock.EXPECT().GetStore().Return(storeMock, nil),
 		storeMock.EXPECT().GraphRoot().Return(graphroot),
 		storeMock.EXPECT().Containers().
 			Return([]cstorage.Container{}, nil),

@@ -2,12 +2,10 @@ package statsserver
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"time"
 
 	"github.com/sirupsen/logrus"
-	cstorage "go.podman.io/storage"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 
 	"github.com/cri-o/cri-o/internal/lib/sandbox"
@@ -36,7 +34,7 @@ type StatsServer struct {
 // data duplication (mainly in the active list of sandboxes), and avoid circular dependencies to boot.
 type parentServerIface interface {
 	Runtime() *oci.Runtime
-	Store() cstorage.Store
+	WritableLayerUsage(string) (bytes, inodes uint64, err error)
 	ListSandboxes() []*sandbox.Sandbox
 	GetSandbox(string) *sandbox.Sandbox
 	Config() *config.Config
@@ -130,7 +128,7 @@ func (ss *StatsServer) populateWritableLayer(
 }
 
 // writableLayerForContainer gathers information about the container's writable layer.
-// It does so by calling into the GraphDriver's endpoint to get the UsedBytes and InodesUsed.
+// The storage backend supplies the UsedBytes and InodesUsed.
 func (ss *StatsServer) writableLayerForContainer(
 	container *oci.Container,
 ) (*types.FilesystemUsage, error) {
@@ -139,35 +137,13 @@ func (ss *StatsServer) writableLayerForContainer(
 		FsId:      &types.FilesystemIdentifier{Mountpoint: container.MountPoint()},
 	}
 
-	driver, err := ss.Store().GraphDriver()
+	bytes, inodes, err := ss.WritableLayerUsage(container.ID())
 	if err != nil {
-		return writableLayer, fmt.Errorf(
-			"unable to get graph driver for disk usage for container %s: %w",
-			container.ID(),
-			err,
-		)
+		return writableLayer, err
 	}
 
-	storageContainer, err := ss.Store().Container(container.ID())
-	if err != nil {
-		return writableLayer, fmt.Errorf(
-			"unable to get storage container for disk usage for container %s: %w",
-			container.ID(),
-			err,
-		)
-	}
-
-	usage, err := driver.ReadWriteDiskUsage(storageContainer.LayerID)
-	if err != nil {
-		return writableLayer, fmt.Errorf(
-			"unable to get disk usage for container %s: %w",
-			container.ID(),
-			err,
-		)
-	}
-
-	writableLayer.UsedBytes = &types.UInt64Value{Value: uint64(usage.Size)}
-	writableLayer.InodesUsed = &types.UInt64Value{Value: uint64(usage.InodeCount)}
+	writableLayer.UsedBytes = &types.UInt64Value{Value: bytes}
+	writableLayer.InodesUsed = &types.UInt64Value{Value: inodes}
 
 	return writableLayer, nil
 }

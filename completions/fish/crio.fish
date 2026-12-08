@@ -2,7 +2,7 @@
 
 function __fish_crio_no_subcommand --description 'Test if there has been any subcommand yet'
     for i in (commandline -opc)
-        if contains -- $i check complete completion help h config man markdown md status config c containers container cs s info i goroutines g heap hp version wipe help h
+        if contains -- $i check complete completion help h config image import man markdown md status config c containers container cs s info i goroutines g heap hp version wipe help h
             return 1
         end
     end
@@ -87,6 +87,7 @@ complete -c crio -n '__fish_crio_no_subcommand' -f -l hooks-dir -r -d 'Set the O
     Kubernetes configuration are considered. Bind mounts that CRI-O
     inserts by default (e.g. \'/dev/shm\') are not considered.'
 complete -c crio -n '__fish_crio_no_subcommand' -f -l hostnetwork-disable-selinux -d 'Determines whether SELinux should be disabled within a pod when it is running in the host network namespace.'
+complete -c crio -n '__fish_crio_no_subcommand' -f -l image-backend -r -d 'Select the image and root filesystem backend (legacy or experimental native).'
 complete -c crio -n '__fish_crio_no_subcommand' -f -l image-volumes -r -d 'Image volume handling (\'mkdir\', \'bind\', or \'ignore\')
     1. mkdir: A directory is created inside the container root filesystem for
        the volumes.
@@ -185,11 +186,15 @@ complete -c crio -n '__fish_crio_no_subcommand' -f -l version -s v -d 'print the
 complete -c crio -n '__fish_seen_subcommand_from check' -f -l help -s h -d 'show help'
 complete -r -c crio -n '__fish_crio_no_subcommand' -a 'check' -d 'Check CRI-O storage directory for errors.
 
-This command can also repair damaged containers, images and layers.
+On the legacy backend, this command can also repair damaged containers,
+images and layers.
 
 By default, the data integrity of the storage directory is verified,
 which can be an I/O and CPU-intensive operation. The --quick option
 can be used to reduce the number of checks run.
+
+The native backend supports only --quick, which checks published image
+records and unpacked layer metadata.
 
 When using the --repair option, especially with the --force option,
 CRI-O and any currently running containers should be stopped if
@@ -202,6 +207,7 @@ with the --force option, can be used to entirely remove the storage
 directory content in case of irrecoverable errors. This should be
 used as a last resort, and similarly to the --repair option, it\'s
 best if CRI-O and any currently running containers are stopped.'
+complete -c crio -n '__fish_seen_subcommand_from check' -f -l backend -r -d 'Check the supplied legacy configuration for compatibility with the specified backend'
 complete -c crio -n '__fish_seen_subcommand_from check' -f -l age -s a -r -d 'Maximum allowed age for unreferenced layers'
 complete -c crio -n '__fish_seen_subcommand_from check' -f -l force -s f -d 'Remove damaged containers'
 complete -c crio -n '__fish_seen_subcommand_from check' -f -l repair -s r -d 'Remove damaged images and layers'
@@ -217,6 +223,13 @@ complete -r -c crio -n '__fish_crio_no_subcommand' -a 'config' -d 'Outputs a com
 by CRI-O. This allows you to save you current configuration setup and then load
 it later with **--config**. Global options will modify the output.'
 complete -c crio -n '__fish_seen_subcommand_from config' -f -l default -d 'Output the default configuration (without taking into account any configuration options).'
+complete -c crio -n '__fish_seen_subcommand_from image' -f -l help -s h -d 'show help'
+complete -r -c crio -n '__fish_crio_no_subcommand' -a 'image' -d 'Manage images in CRI-O storage'
+complete -c crio -n '__fish_seen_subcommand_from import' -f -l help -s h -d 'show help'
+complete -r -c crio -n '__fish_seen_subcommand_from image' -a 'import' -d 'Import images from a single-platform OCI layout directory or tar archive into native storage'
+complete -c crio -n '__fish_seen_subcommand_from import' -f -l backend -r -d 'Import into the native store even when the daemon uses legacy storage'
+complete -c crio -n '__fish_seen_subcommand_from import' -f -l store -r -d 'Build a separate native image store for read-only use'
+complete -c crio -n '__fish_seen_subcommand_from import' -f -l repository -r -d 'Fully qualified repository for unqualified tags in the layout'
 complete -c crio -n '__fish_seen_subcommand_from man' -f -l help -s h -d 'show help'
 complete -r -c crio -n '__fish_crio_no_subcommand' -a 'man' -d 'Generate the man page documentation.'
 complete -c crio -n '__fish_seen_subcommand_from markdown md' -f -l help -s h -d 'show help'
@@ -241,7 +254,9 @@ complete -r -c crio -n '__fish_crio_no_subcommand' -a 'version' -d 'display deta
 complete -c crio -n '__fish_seen_subcommand_from version' -f -l json -s j -d 'print JSON instead of text'
 complete -c crio -n '__fish_seen_subcommand_from version' -f -l verbose -s v -d 'print verbose information (for example all golang dependencies)'
 complete -c crio -n '__fish_seen_subcommand_from wipe' -f -l help -s h -d 'show help'
-complete -r -c crio -n '__fish_crio_no_subcommand' -a 'wipe' -d 'wipe CRI-O\'s container and image storage'
-complete -c crio -n '__fish_seen_subcommand_from wipe' -f -l force -s f -d 'force wipe by skipping the version check'
+complete -r -c crio -n '__fish_crio_no_subcommand' -a 'wipe' -d 'Wipe CRI-O storage while CRI-O is stopped. Native storage requires --force.'
+complete -c crio -n '__fish_seen_subcommand_from wipe' -f -l force -s f -d 'Wipe legacy storage regardless of version. With CRI-O stopped, clear the
+native store, including sandbox records awaiting network cleanup. Running
+containers and monitors prevent the wipe.'
 complete -c crio -n '__fish_seen_subcommand_from help h' -f -l help -s h -d 'show help'
 complete -r -c crio -n '__fish_crio_no_subcommand' -a 'help h' -d 'Shows a list of commands or help for one command'

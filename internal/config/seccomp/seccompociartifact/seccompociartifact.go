@@ -17,6 +17,7 @@ import (
 // artifacts.
 type SeccompOCIArtifact struct {
 	impl Impl
+	pull func(context.Context, string) ([]byte, error)
 }
 
 // New creates a new seccomp OCI artifact handler.
@@ -27,8 +28,13 @@ func New(root string, systemContext *types.SystemContext) (*SeccompOCIArtifact, 
 	}
 
 	return &SeccompOCIArtifact{
-		store,
+		impl: store,
 	}, nil
+}
+
+// NewWithPuller creates a seccomp OCI artifact handler using the selected store.
+func NewWithPuller(pull func(context.Context, string) ([]byte, error)) *SeccompOCIArtifact {
+	return &SeccompOCIArtifact{pull: pull}
 }
 
 const (
@@ -84,17 +90,29 @@ func (s *SeccompOCIArtifact) TryPull(
 		return nil, nil
 	}
 
-	artifactData, err := s.impl.PullData(ctx, profileRef, nil)
+	profileData, err := s.pullProfile(ctx, profileRef)
 	if err != nil {
 		return nil, fmt.Errorf("pull OCI artifact: %w", err)
+	}
+
+	log.Infof(ctx, "Retrieved OCI artifact seccomp profile of len: %d", len(profileData))
+
+	return profileData, nil
+}
+
+func (s *SeccompOCIArtifact) pullProfile(ctx context.Context, ref string) ([]byte, error) {
+	if s.pull != nil {
+		return s.pull(ctx, ref)
+	}
+
+	artifactData, err := s.impl.PullData(ctx, ref, nil)
+	if err != nil {
+		return nil, err
 	}
 
 	if len(artifactData) == 0 {
 		return nil, errors.New("artifact data is empty")
 	}
 
-	profileData := artifactData[0].Data()
-	log.Infof(ctx, "Retrieved OCI artifact seccomp profile of len: %d", len(profileData))
-
-	return profileData, nil
+	return artifactData[0].Data(), nil
 }

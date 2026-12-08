@@ -32,6 +32,12 @@ extend-ignore-re = [
     "CONTAINER_INCLUDED_POD_METRCIS",
 ]
 
+[type.go.extend-identifiers]
+# Field names and their plural suffix from the containers/image policy format.
+keyDatas = "keyDatas"
+rekorPublicKeyDatas = "rekorPublicKeyDatas"
+Datas = "Datas"
+
 [type.sh]
 extend-ignore-re = [
     "rpmbuild -ba",

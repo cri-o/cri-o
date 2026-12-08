@@ -62,7 +62,12 @@ func (s *Server) Status(
 		}
 
 		rro := runtime.RuntimeSupportsRROMounts()
+
 		userns := runtime.RuntimeSupportsIDMap()
+		if rootfs := s.NativeRootfs(); rootfs != nil {
+			userns = userns && rootfs.SupportsIDMappedRootfs()
+		}
+
 		cgroupns := runtime.RuntimeSupportsCgroupNamespace()
 		h := makeRuntimeHandler(name, rro, userns, cgroupns)
 		resp.RuntimeHandlers = append(resp.RuntimeHandlers, h)

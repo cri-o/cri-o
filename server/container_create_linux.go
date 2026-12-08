@@ -264,6 +264,8 @@ func (s *Server) addOCIBindMounts(
 					ctx,
 					specgen,
 					m,
+					namespace,
+					ctr.ID(),
 					ctrInfo.MountLabel,
 					skipRelabel,
 					maybeRelabel,
@@ -321,7 +323,7 @@ func (s *Server) addOCIBindMounts(
 			)
 		}
 
-		if isSubDirectoryOf(s.config.Root, m.GetHostPath()) &&
+		if isSubDirectoryOf(s.imageStateRoot(), m.GetHostPath()) &&
 			m.GetPropagation() == types.MountPropagation_PROPAGATION_PRIVATE {
 			log.Infof(
 				ctx,
@@ -535,22 +537,21 @@ func (s *Server) mountArtifact(
 	ctx context.Context,
 	specgen *generate.Generator,
 	m *types.Mount,
-	mountLabel string,
+	namespace, containerID, mountLabel string,
 	isSPC, maybeRelabel bool,
 ) ([]oci.ContainerVolume, error) {
-	artifact, err := s.ArtifactStore().Status(ctx, m.GetImage().GetImage())
+	artifact, paths, err := s.artifactMountPaths(ctx, namespace, containerID, m.GetImage())
 	if err != nil {
-		return nil, fmt.Errorf("failed to get artifact status: %w", err)
-	}
-
-	paths, err := s.ArtifactStore().BlobMountPaths(ctx, artifact, s.config.SystemContext)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get artifact blob mount paths: %w", err)
+		return nil, err
 	}
 
 	options := []string{"bind", "ro"}
+	if s.NativeRootfs() != nil {
+		options = append(options, "nosuid", "nodev", "noexec")
+	}
+
 	volumes := make([]oci.ContainerVolume, 0, len(paths))
-	selinuxRelabel := true
+	selinuxRelabel := s.NativeRootfs() == nil
 
 	if !m.GetSelinuxRelabel() {
 		log.Debugf(
@@ -614,6 +615,39 @@ func (s *Server) mountArtifact(
 	}
 
 	return volumes, nil
+}
+
+func (s *Server) artifactMountPaths(
+	ctx context.Context,
+	namespace, containerID string,
+	image *types.ImageSpec,
+) (*ociartifact.Artifact, []ociartifact.MountPath, error) {
+	if rootfs := s.NativeRootfs(); rootfs != nil {
+		sys, err := s.contextForNamespace(namespace)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		return rootfs.MountNativeArtifact(
+			ctx,
+			&sys,
+			containerID,
+			image.GetImage(),
+			image.GetUserSpecifiedImage(),
+		)
+	}
+
+	artifact, err := s.ArtifactStore().Status(ctx, image.GetImage())
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get artifact status: %w", err)
+	}
+
+	paths, err := s.ArtifactStore().BlobMountPaths(ctx, artifact, s.config.SystemContext)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get artifact blob mount paths: %w", err)
+	}
+
+	return artifact, paths, nil
 }
 
 func FilterMountPathsBySubPath(
@@ -701,16 +735,34 @@ func (s *Server) mountImage(
 	}
 
 	imageID := status.ID.IDStringForOutOfProcessConsumptionOnly()
+	nativeRootfs := s.NativeRootfs()
 
-	// Check the signature of the image
-	if err := s.verifyImageSignature(
-		ctx,
-		namespace,
-		m.GetImage().GetUserSpecifiedImage(),
-		status,
-		sb,
-	); err != nil {
-		return nil, nil, err
+	if nativeRootfs == nil {
+		if err := s.verifyImageSignature(
+			ctx,
+			namespace,
+			m.GetImage().GetUserSpecifiedImage(),
+			status,
+			sb,
+		); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		imageService, err := s.StorageImageServer(nil)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		status, err = storage.NativeImageForUse(
+			ctx,
+			imageService,
+			m.GetImage().GetUserSpecifiedImage(),
+			m.GetImage().GetImage(),
+			status.ID,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
 	log.Debugf(ctx, "Image ID to mount: %v", imageID)
@@ -721,9 +773,36 @@ func (s *Server) mountImage(
 	}
 
 	var mountPoint string
-	if idMappings != nil {
+
+	switch {
+	case nativeRootfs != nil:
+		if idMappings != nil {
+			containerMappings, err := s.getSandboxIDMappings(ctx, sb)
+			if err != nil {
+				return nil, nil, err
+			}
+
+			if containerMappings == nil ||
+				!slices.Equal(containerMappings.UIDs(), idMappings.UIDs()) ||
+				!slices.Equal(containerMappings.GIDs(), idMappings.GIDs()) {
+				return nil, nil, errors.New(
+					"native image volumes must use the container's user namespace mappings",
+				)
+			}
+		}
+
+		systemContext, contextErr := s.contextForNamespace(namespace)
+		if contextErr != nil {
+			return nil, nil, contextErr
+		}
+
+		mountPoint, err = nativeRootfs.MountNativeImageVolume(
+			ctx, &systemContext, ctrInfo.ID, m.GetImage().GetImage(),
+			m.GetImage().GetUserSpecifiedImage(), status.ID, status.Digest, ctrInfo.MountLabel,
+		)
+	case idMappings != nil:
 		mountPoint, err = s.createIDMappedImageVolume(ctx, sb, ctrInfo, status.ID, idMappings)
-	} else {
+	default:
 		mountPoint, err = s.MountImageByID(ctx, imageID)
 	}
 
@@ -757,16 +836,15 @@ func (s *Server) mountImage(
 		log.Debugf(ctx, "Using final mount path: %s", mountPoint)
 	}
 
-	if idMappings != nil {
-		// The mount is already ID mapped, labeled and private to the
-		// container, means it can be used as it is.
+	if nativeRootfs != nil || idMappings != nil {
+		// The mount is already prepared for this container.
 		specgen.AddMount(rspec.Mount{
 			Type:        "bind",
 			Source:      mountPoint,
 			Destination: m.GetContainerPath(),
 			Options:     append([]string{"bind", "rprivate"}, storage.ImageVolumeMountOptions()...),
 		})
-		log.Debugf(ctx, "Added bind mount for ID mapped image volume %s", mountPoint)
+		log.Debugf(ctx, "Added bind mount for container image volume %s", mountPoint)
 	} else {
 		const overlay = "overlay"
 

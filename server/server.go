@@ -104,7 +104,13 @@ type Server struct {
 	artifactStore *ociartifact.Store
 
 	// securityProfiles holds the security profiles pulled as OCI artifacts.
-	securityProfiles *securityprofile.Store
+	securityProfiles  *securityprofile.Store
+	switchingStorage  bool
+	switchNetworkDone sync.Map
+
+	failedNativeContainersMu sync.RWMutex
+	failedNativeContainers   map[string]*failedNativeContainer
+	stopFailedNativeCleanup  func()
 }
 
 // pullArguments are used to identify a pullOperation via an input image name and
@@ -113,6 +119,7 @@ type pullArguments struct {
 	image         string
 	sandboxCgroup string
 	credentials   imageTypes.DockerAuthConfig
+	registryToken string
 	namespace     string
 	imageServer   storage.ImageServer
 }
@@ -159,13 +166,16 @@ func (s *Server) getPortForward(req *types.PortForwardRequest) (*types.PortForwa
 // For every sandbox it fails to restore, it starts a cleanup routine attempting to call CNI DEL
 // For every container it fails to restore, it returns that containers image, so that
 // it can be cleaned up (if we're using internal_wipe).
-func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
+func (s *Server) restore(ctx context.Context) ([]storage.StorageImageID, error) {
 	ctx, span := log.StartSpan(ctx)
 	defer span.End()
 
 	containersAndTheirImages := map[string]storage.StorageImageID{}
 
-	containers, err := s.ContainerServer.Store().Containers()
+	containers, err := s.StoredContainers()
+	inventoryComplete := err == nil
+	unclassified := make(map[string]bool)
+
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Warnf(ctx, "Could not read containers and sandboxes: %v", err)
 	}
@@ -175,12 +185,15 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 	imageVolumes := map[string]string{}
 	names := map[string][]string{}
 	deletedPods := map[string]*sandbox.Sandbox{}
+	unrestoredPods := map[string]*failedSandbox{}
+	unrestoredContainers := map[string]*failedNativeContainer{}
 
 	for i := range containers {
 		// use the default runtime service here, as ContainerMetadata is not
 		// treated differently for different runtimes.
 		runtimeSvc, err2 := s.StorageRuntimeServer(nil)
 		if err2 != nil {
+			unclassified[containers[i].ID] = true
 			log.Warnf(
 				ctx,
 				"Error getting runtime service for %s: %v, ignoring",
@@ -193,6 +206,7 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 
 		metadata, err2 := runtimeSvc.GetContainerMetadata(containers[i].ID)
 		if err2 != nil {
+			unclassified[containers[i].ID] = true
 			log.Warnf(ctx, "Error parsing metadata for %s: %v, ignoring", containers[i].ID, err2)
 
 			continue
@@ -239,12 +253,31 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 		}
 	}
 
-	// Go through all the pods and check if it can be restored. If an error occurs, delete the pod and any containers
-	// associated with it. Release the pod and container names as well.
+	// Restore each sandbox and check live processes and network before discarding unrestored records.
 	knownPods := []*sandbox.Sandbox{}
 
-	for sbID := range pods {
-		sb, err := s.LoadSandbox(ctx, sbID)
+	loadSandbox := s.LoadSandbox
+	if s.switchingStorage {
+		loadSandbox = s.LoadSandboxForStorageSwitch
+	}
+
+	for sbID, metadata := range pods {
+		sb, err := loadSandbox(ctx, sbID)
+		if err != nil && (s.NativeRootfs() != nil || s.switchingStorage) {
+			log.Warnf(ctx, "Could not restore sandbox %s: %v", sbID, err)
+
+			failed := newFailedSandbox(sb, metadata)
+			unrestoredPods[sbID] = failed
+			failed.releaseNames[sbID] = s.reserveStoredNames(
+				ctx,
+				sbID,
+				names[sbID],
+				metadata.PodName,
+			)
+
+			continue
+		}
+
 		// If we were able to restore a sandbox, add the pod id to the list of deletedPods, to be able to call CNI DEL
 		// on the sandbox network. Otherwise, exclude pods for which we weren't able to restore a sandbox from the
 		// knownPods list so that any potential stale resource associated to them is cleaned up in the network plugin GC
@@ -262,19 +295,7 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 
 		log.Warnf(ctx, "Could not restore sandbox %s: %v", sbID, err)
 
-		for _, n := range names[sbID] {
-			if err := s.ContainerServer.Store().
-				DeleteContainer(n); err != nil &&
-				!errors.Is(err, storageTypes.ErrNotAContainer) {
-				log.Warnf(ctx, "Unable to delete container %s: %v", n, err)
-			}
-			// Release the infra container name and the pod name for future use
-			if strings.Contains(n, oci.InfraContainerName) {
-				s.ReleaseContainerName(ctx, n)
-			} else {
-				s.ReleasePodName(n)
-			}
-		}
+		s.removeFailedLegacySandbox(ctx, sbID, names[sbID])
 		// Go through the containers and delete any container that was under the deleted pod
 		log.Warnf(
 			ctx,
@@ -288,8 +309,7 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 			}
 
 			for _, n := range names[k] {
-				if err := s.ContainerServer.Store().
-					DeleteContainer(n); err != nil &&
+				if err := s.DeleteStoredContainer(ctx, k, n); err != nil &&
 					!errors.Is(err, storageTypes.ErrNotAContainer) {
 					log.Warnf(ctx, "Unable to delete container %s: %v", n, err)
 				}
@@ -302,9 +322,22 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 		}
 	}
 
-	// Go through all the containers and check if it can be restored. If an error occurs, delete the container and
-	// release the name associated with you.
-	for containerID := range podContainers {
+	// Restore workloads before deciding which stored records can be deleted.
+	for containerID, metadata := range podContainers {
+		if failed := unrestoredPods[metadata.PodID]; failed != nil {
+			failed.children = append(failed.children, containerID)
+			failed.releaseNames[containerID] = s.reserveStoredNames(
+				ctx,
+				containerID,
+				names[containerID],
+				"",
+			)
+
+			delete(containersAndTheirImages, containerID)
+
+			continue
+		}
+
 		err := s.LoadContainer(ctx, containerID)
 		if err == nil || errors.Is(err, lib.ErrIsNonCrioContainer) {
 			delete(containersAndTheirImages, containerID)
@@ -314,9 +347,43 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 
 		log.Warnf(ctx, "Could not restore container %s: %v", containerID, err)
 
+		if s.switchingStorage {
+			if err := s.checkStoredContainerStopped(containerID); err != nil {
+				return nil, fmt.Errorf("check unrestored container %s: %w", containerID, err)
+			}
+
+			if err := s.DeleteStoredContainer(ctx, containerID, ""); err != nil &&
+				!errors.Is(err, storageTypes.ErrNotAContainer) {
+				return nil, fmt.Errorf("delete unrestored container %s: %w", containerID, err)
+			}
+
+			for _, name := range names[containerID] {
+				s.ReleaseContainerName(ctx, name)
+			}
+
+			continue
+		}
+
+		if s.NativeRootfs() != nil {
+			failed := &failedNativeContainer{
+				sandboxID:    metadata.PodID,
+				releaseNames: s.reserveStoredNames(ctx, containerID, names[containerID], ""),
+			}
+			if sb := s.GetSandbox(metadata.PodID); sb != nil && sb.InfraContainer() != nil {
+				infraID := sb.InfraContainer().ID()
+				failed.sharedMonitor = s.Runtime().SharedSandboxMonitor(infraID)
+				failed.removeRuntime = s.Runtime().UnrestoredWorkloadCleanup(infraID)
+			}
+
+			unrestoredContainers[containerID] = failed
+
+			delete(containersAndTheirImages, containerID)
+
+			continue
+		}
+
 		for _, n := range names[containerID] {
-			if err := s.ContainerServer.Store().
-				DeleteContainer(n); err != nil &&
+			if err := s.DeleteStoredContainer(ctx, containerID, n); err != nil &&
 				!errors.Is(err, storageTypes.ErrNotAContainer) {
 				log.Warnf(ctx, "Unable to delete container %s: %v", n, err)
 			}
@@ -325,31 +392,64 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 		}
 	}
 
-	s.deleteOrphanedImageVolumes(ctx, imageVolumes)
+	for volumeID, ownerID := range imageVolumes {
+		owner := podContainers[ownerID]
+		if owner == nil {
+			continue
+		}
 
-	// Cleanup any potential stale network resources not associated to any
-	// pod known to us using CNI GC
-	err = s.networkGC(context.Background(), knownPods)
-	if err != nil {
-		log.Errorf(
-			ctx,
-			"Garbage collect stale network resources during server startup failed: %v",
-			err,
-		)
+		if failed := unrestoredPods[owner.PodID]; failed != nil {
+			failed.volumes = append(failed.volumes, volumeID)
+
+			delete(imageVolumes, volumeID)
+		} else if failed := unrestoredContainers[ownerID]; failed != nil {
+			failed.volumes = append(failed.volumes, volumeID)
+
+			delete(imageVolumes, volumeID)
+		}
 	}
+
+	if inventoryComplete {
+		for volumeID, ownerID := range imageVolumes {
+			if unclassified[ownerID] {
+				delete(imageVolumes, volumeID)
+			}
+		}
+
+		s.deleteOrphanedImageVolumes(ctx, imageVolumes)
+	}
+
+	// Incomplete storage inventory cannot establish that an attachment is stale.
+	if inventoryComplete && len(unclassified) == 0 {
+		if err := s.networkGC(context.Background(), knownPods, unrestoredPods); err != nil {
+			log.Errorf(
+				ctx,
+				"Garbage collect stale network resources during server startup failed: %v",
+				err,
+			)
+		}
+	}
+
+	if err := s.cleanupFailedSandboxes(ctx, unrestoredPods); err != nil {
+		return nil, err
+	}
+
+	s.failedNativeContainers = unrestoredContainers
 
 	// Cleanup the deletedPods in the networking plugin
 	wipeResourceCleaner := resourcestore.NewResourceCleaner()
 
 	for _, sb := range deletedPods {
 		cleanupFunc := func() error {
-			err := s.networkStop(context.Background(), sb)
-			if err == nil {
-				log.Infof(ctx, "Successfully cleaned up network for pod %s", sb.ID())
+			if err := s.networkStop(context.Background(), sb); err != nil {
+				return err
 			}
 
-			return err
+			log.Infof(ctx, "Successfully cleaned up network for pod %s", sb.ID())
+
+			return nil
 		}
+
 		wipeResourceCleaner.Add(ctx, "cleanup sandbox network", cleanupFunc)
 	}
 
@@ -379,7 +479,26 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 		imagesOfDeletedContainers = append(imagesOfDeletedContainers, image)
 	}
 
-	return imagesOfDeletedContainers
+	return imagesOfDeletedContainers, nil
+}
+
+func (s *Server) removeFailedLegacySandbox(ctx context.Context, id string, names []string) {
+	for _, name := range names {
+		if err := s.DeleteStoredContainer(ctx, id, name); err != nil &&
+			!errors.Is(err, storageTypes.ErrNotAContainer) {
+			log.Warnf(ctx, "Unable to delete container %s: %v", name, err)
+		}
+
+		s.releaseStoredSandboxName(ctx, name)
+	}
+}
+
+func (s *Server) releaseStoredSandboxName(ctx context.Context, name string) {
+	if strings.Contains(name, oci.InfraContainerName) {
+		s.ReleaseContainerName(ctx, name)
+	} else {
+		s.ReleasePodName(name)
+	}
 }
 
 // deleteOrphanedImageVolumes deletes the image volumes of containers which
@@ -407,6 +526,10 @@ func (s *Server) deleteOrphanedImageVolumes(ctx context.Context, imageVolumes ma
 
 // Shutdown attempts to shut down the server's storage cleanly.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s.stopFailedNativeCleanup != nil {
+		s.stopFailedNativeCleanup()
+	}
+
 	s.config.CNIManagerShutdown()
 	s.resourceStore.Close()
 
@@ -416,8 +539,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 	// first, make sure we sync all the changes to the file system holding
 	// the graph root
-	if err := utils.Syncfs(s.ContainerServer.Store().GraphRoot()); err != nil {
-		return fmt.Errorf("failed to sync graph root after shutting down: %w", err)
+	if s.NativeRootfs() == nil {
+		if err := utils.Syncfs(s.StorageRoot()); err != nil {
+			return fmt.Errorf("failed to sync graph root after shutting down: %w", err)
+		}
 	}
 
 	if s.config.CleanShutdownFile != "" {
@@ -474,6 +599,30 @@ func New(
 	ctx context.Context,
 	configIface libconfig.Iface,
 ) (*Server, error) {
+	return NewWithNativeServices(ctx, configIface, nil)
+}
+
+// NewWithNativeServices takes ownership of native storage opened before a switch.
+func NewWithNativeServices(
+	ctx context.Context,
+	configIface libconfig.Iface,
+	native *storage.NativeServices,
+) (*Server, error) {
+	return newServer(ctx, configIface, native, false)
+}
+
+func newServer(
+	ctx context.Context,
+	configIface libconfig.Iface,
+	native *storage.NativeServices,
+	switchingStorage bool,
+) (_ *Server, retErr error) {
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, native.Close())
+		}
+	}()
+
 	if configIface == nil || configIface.GetData() == nil {
 		return nil, errors.New("provided configuration interface or its data is nil")
 	}
@@ -494,10 +643,18 @@ func New(
 		return nil, err
 	}
 
-	containerServer, err := lib.New(ctx, configIface)
+	containerServer, err := lib.NewWithNativeServices(ctx, configIface, native)
+	native = nil
+
 	if err != nil {
 		return nil, err
 	}
+
+	defer func() {
+		if retErr != nil && (containerServer.NativeRootfs() != nil || switchingStorage) {
+			retErr = errors.Join(retErr, containerServer.Shutdown())
+		}
+	}()
 
 	if strings.ToLower(
 		strings.TrimSpace(config.IrqBalanceConfigRestoreFile),
@@ -556,16 +713,21 @@ func New(
 		return nil, err
 	}
 
-	graphRoot := containerServer.Store().GraphRoot()
+	graphRoot := containerServer.StorageRoot()
 
-	artifactStore, err := ociartifact.NewStore(
-		graphRoot,
-		config.AdditionalArtifactStores,
-		config.SystemContext,
-		defaultImageServer.PinnedImageRegexps(),
-	)
-	if err != nil {
-		return nil, err
+	var artifactStore *ociartifact.Store
+	if rootfs := containerServer.NativeRootfs(); rootfs != nil {
+		artifactStore = rootfs.ArtifactStore()
+	} else {
+		artifactStore, err = ociartifact.NewStore(
+			graphRoot,
+			config.AdditionalArtifactStores,
+			config.SystemContext,
+			defaultImageServer.PinnedImageRegexps(),
+		)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	s := &Server{
@@ -581,6 +743,7 @@ func New(
 		resourceStore:            resourcestore.New(),
 		hooksRetriever:           runtimehandlerhooks.NewHooksRetriever(ctx, config),
 		artifactStore:            artifactStore,
+		switchingStorage:         switchingStorage,
 	}
 
 	if s.config.EnablePodEvents {
@@ -604,7 +767,15 @@ func New(
 		return nil, fmt.Errorf("close stdin: %w", err)
 	}
 
-	deletedImages := s.restore(ctx)
+	deletedImages, err := s.restore(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if switchingStorage {
+		return s, nil
+	}
+
 	s.wipeIfAppropriate(ctx, deletedImages)
 
 	var bindAddressStr string
@@ -684,7 +855,7 @@ func New(
 
 	s.startReloadWatcher(ctx)
 
-	if s.config.AutoReloadRegistries {
+	if s.NativeRootfs() != nil || s.config.AutoReloadRegistries {
 		go s.startWatcherForMirrorRegistries(
 			ctx,
 			s.config.SystemContext.SystemRegistriesConfDirPath,
@@ -700,9 +871,15 @@ func New(
 		log.Debugf(ctx, "Metrics are disabled")
 	}
 
-	// Security profiles live in a store of their own, so that they never
-	// show up as images, even if an image volume uses the same artifact.
+	var profileBackend securityprofile.Backend
+	if backend, ok := defaultImageServer.(securityprofile.Backend); ok {
+		profileBackend = backend
+	} else if s.NativeRootfs() != nil {
+		return nil, errors.New("native image service does not provide security profile storage")
+	}
+
 	s.securityProfiles = securityprofile.New(ctx, &securityprofile.Options{
+		Backend: profileBackend,
 		Dir:     filepath.Join(graphRoot, "security-profiles"),
 		MaxSize: config.SecurityProfileMaxSize,
 		SystemContext: func(namespace string) (*imageTypes.SystemContext, error) {
@@ -737,6 +914,8 @@ func New(
 		return nil, fmt.Errorf("start systemd watchdog: %w", err)
 	}
 
+	s.startFailedNativeContainerCleanup(ctx)
+
 	return s, nil
 }
 
@@ -768,6 +947,14 @@ func (s *Server) startReloadWatcher(ctx context.Context) {
 			if err != nil {
 				log.Errorf(ctx, "Failed to get image server during config reload: %v", err)
 			} else {
+				if err := storage.ReloadNativeRegistryConfig(
+					ctx,
+					imageService,
+					s.config.SystemContext,
+				); err != nil {
+					log.Errorf(ctx, "Failed to reload native registries configuration: %v", err)
+				}
+
 				imageService.UpdatePinnedImagesList(
 					append(s.config.PinnedImages, s.config.PauseImage),
 				)
@@ -1243,6 +1430,8 @@ func isNotFound(err error) bool {
 // in the "registries.conf.d" directory (default: "/etc/containers/registries.conf.d").
 // It then delegates the monitoring task to watchAndReloadMirrorRegistriesConfiguration.
 func (s *Server) startWatcherForMirrorRegistries(ctx context.Context, registriesConfDDir string) {
+	nativeStorage := s.NativeRootfs() != nil
+
 	if registriesConfDDir == "" {
 		log.Infof(
 			ctx,
@@ -1254,78 +1443,122 @@ func (s *Server) startWatcherForMirrorRegistries(ctx context.Context, registries
 
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
-		log.Fatalf(ctx, "Failed to create new watcher: %v", err)
-	}
+		if !nativeStorage {
+			log.Fatalf(ctx, "Failed to create new watcher: %v", err)
+		}
 
-	defer watcher.Close()
-
-	log.Infof(ctx, "Registered reload watcher for mirror registries configuration")
-
-	if err := watcher.Add(registriesConfDDir); err != nil {
-		log.Errorf(ctx, "Failed to add watcher for path %q: %s", registriesConfDDir, err)
+		log.Errorf(ctx, "Failed to create native registry watcher: %v", err)
 
 		return
 	}
 
-	s.watchAndReloadMirrorRegistriesConfiguration(ctx, watcher)
+	defer watcher.Close()
+
+	paths := []string{registriesConfDDir}
+	if nativeStorage {
+		paths = append(
+			paths,
+			filepath.Dir(s.config.SystemContext.SystemRegistriesConfPath),
+			filepath.Dir(registriesConfDDir),
+		)
+	}
+
+	watching := false
+
+	for _, path := range paths {
+		if err := watcher.Add(path); err != nil {
+			if !nativeStorage || !errors.Is(err, os.ErrNotExist) {
+				log.Errorf(ctx, "Failed to add watcher for path %q: %s", path, err)
+			}
+		} else {
+			watching = true
+		}
+	}
+
+	if !watching {
+		return
+	}
+
+	log.Infof(ctx, "Registered reload watcher for mirror registries configuration")
+
+	s.watchAndReloadMirrorRegistriesConfiguration(ctx, watcher, filepath.Clean(registriesConfDDir))
 }
 
 func (s *Server) watchAndReloadMirrorRegistriesConfiguration(
 	ctx context.Context,
 	watcher *fsnotify.Watcher,
+	dropInDir string,
 ) {
-	var timer *time.Timer
+	timer := time.NewTimer(debounceDuration)
+	timer.Stop()
 
-	reloadChannel := make(chan string, 1)
+	defer timer.Stop()
 
-	go func() {
-		// The for loop ensures that the channel is properly drained, even if
-		// no new events are received, thus preventing potential deadlocks.
-		// For each event name received, the goroutine checks if it's not
-		// an empty string and then reloads the registries.
-		for evenName := range reloadChannel {
-			log.Infof(ctx, "File %q changed, reloading registries configuration", evenName)
-
-			if err := s.config.ReloadRegistries(); err != nil {
-				log.Errorf(ctx, "Failed to reload registry configuration: %v", err)
-			}
-		}
-	}()
+	var changed string
 
 	for {
 		select {
+		case <-ctx.Done():
+			return
 		case event, ok := <-watcher.Events:
 			if !ok {
-				close(reloadChannel)
-
 				return
 			}
 
-			if !strings.HasSuffix(filepath.Base(event.Name), ".conf") {
+			directoryChanged := s.NativeRootfs() != nil && filepath.Clean(event.Name) == dropInDir
+			if directoryChanged && event.Op&fsnotify.Create != 0 {
+				// A replacement may arrive before fsnotify removes the old watch.
+				if err := watcher.Remove(
+					dropInDir,
+				); err != nil &&
+					!errors.Is(err, fsnotify.ErrNonExistentWatch) {
+					log.Errorf(ctx, "Failed to remove old watcher for path %q: %v", dropInDir, err)
+				}
+
+				if err := watcher.Add(dropInDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+					log.Errorf(ctx, "Failed to add watcher for path %q: %v", dropInDir, err)
+				}
+			}
+
+			if !directoryChanged && !strings.HasSuffix(filepath.Base(event.Name), ".conf") &&
+				(s.NativeRootfs() == nil || filepath.Clean(event.Name) != filepath.Clean(s.config.SystemContext.SystemRegistriesConfPath)) {
 				continue
 			}
 
-			if event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Chmod) != 0 {
-				// Reset timer if exists, else create a new one.
-				if timer != nil {
-					timer.Reset(debounceDuration)
-				} else {
-					timer = time.AfterFunc(debounceDuration, func() {
-						reloadChannel <- event.Name
-					})
-				}
+			if event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Chmod|fsnotify.Rename) != 0 {
+				changed = event.Name
+
+				timer.Reset(debounceDuration)
 			}
 
 		case err, ok := <-watcher.Errors:
 			if !ok {
-				close(reloadChannel)
-
 				return
 			}
 
 			log.Errorf(ctx, "Watcher error: %v", err)
+
+		case <-timer.C:
+			log.Infof(ctx, "File %q changed, reloading registries configuration", changed)
+
+			if err := s.reloadRegistryConfiguration(ctx); err != nil {
+				log.Errorf(ctx, "Failed to reload registry configuration: %v", err)
+			}
 		}
 	}
+}
+
+func (s *Server) reloadRegistryConfiguration(ctx context.Context) error {
+	if s.NativeRootfs() == nil {
+		return s.config.ReloadRegistries()
+	}
+
+	imageService, err := s.StorageImageServer(nil)
+	if err != nil {
+		return err
+	}
+
+	return storage.ReloadNativeRegistryConfig(ctx, imageService, s.config.SystemContext)
 }
 
 // ArtifactStore returns a new artifact store instance.

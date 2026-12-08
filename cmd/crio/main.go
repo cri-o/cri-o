@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/containers/kubensmnt"
+	mobyReexec "github.com/moby/sys/reexec"
+	selinux "github.com/opencontainers/selinux/go-selinux"
 	"github.com/sirupsen/logrus"
 	"github.com/soheilhy/cmux"
 	"github.com/uptrace/opentelemetry-go-extra/otellogrus"
@@ -162,10 +164,27 @@ or does not point to a mount namespace bindmount, CRI-O will run in its
 parent's mount namespace and log a warning that the requested namespace
 was not joined.`
 
+func prepareBackendSession(ctx context.Context, cfg *libconfig.Config) (*backendSession, error) {
+	if err := cfg.ValidateBeforeBackendTeardown(); err != nil {
+		return nil, err
+	}
+
+	session, err := openBackendSession(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	if !cfg.SELinux {
+		selinux.SetDisabled()
+	}
+
+	return session, nil
+}
+
 func main() {
 	log.InitKlogShim()
 
-	if reexec.Init() {
+	if reexec.Init() || mobyReexec.Init() {
 		return
 	}
 
@@ -203,6 +222,7 @@ func main() {
 	app.Commands = append(app.Commands,
 		criocli.CheckCommand,
 		criocli.ConfigCommand,
+		criocli.ImageCommand,
 		criocli.PublishCommand,
 		criocli.StatusCommand,
 		criocli.VersionCommand,
@@ -331,12 +351,20 @@ func main() {
 			return errors.New("type assertion error when accessing server config")
 		}
 
-		// Validate the configuration during runtime
-		if err := config.Validate(true); err != nil {
+		if unused := config.InactiveBackendOptions(c.IsSet); len(unused) != 0 {
+			logrus.Warnf(
+				"Settings for the inactive image backend are ignored: %s",
+				strings.Join(unused, ", "),
+			)
+		}
+
+		backendSession, err := prepareBackendSession(ctx, config)
+		if err != nil {
 			cancel()
 
 			return err
 		}
+		defer backendSession.close()
 
 		// Print the current CLI flags.
 		for _, flagName := range c.FlagNames() {
@@ -399,8 +427,16 @@ func main() {
 			grpc.MaxRecvMsgSize(config.GRPCMaxRecvMsgSize),
 		)
 
-		crioServer, err := server.New(ctx, config)
+		crioServer, err := server.NewWithNativeServices(
+			ctx,
+			config,
+			backendSession.takeNativeServices(),
+		)
 		if err != nil {
+			logrus.Fatal(err)
+		}
+
+		if err := backendSession.record(config); err != nil {
 			logrus.Fatal(err)
 		}
 
@@ -452,7 +488,7 @@ func main() {
 		// We always use 'Volatile: true' when creating containers, which means that in
 		// the event of an unclean shutdown, we might lose track of containers and layers.
 		// We need to call the garbage collection function to clean up the redundant files.
-		if err := crioServer.Store().GarbageCollect(); err != nil {
+		if err := crioServer.CollectStartupGarbage(); err != nil {
 			logrus.Errorf(
 				"Attempts to clean up unreferenced old container leftovers failed: %v",
 				err,

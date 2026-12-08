@@ -772,8 +772,7 @@ func (s *Server) createSandboxContainer(
 		ctx,
 		ctr,
 		sb,
-		imgInfo.userRequestedImage,
-		imgInfo.imageID,
+		imgInfo,
 		containerName,
 		containerID,
 	)
@@ -1431,7 +1430,7 @@ func (s *Server) setupSeccomp(
 			imgResult.Annotations,
 			specgen,
 			securityContext.GetSeccomp(),
-			s.Store().GraphRoot(),
+			s.StorageRoot(),
 			s.securityProfiles.For(
 				sb.Namespace(),
 				sb.Namespace()+"/"+sb.KubeName()+"/"+ctr.Config().GetMetadata().GetName(),
@@ -1613,8 +1612,7 @@ func (s *Server) createStorageContainer(
 	ctx context.Context,
 	ctr container.Container,
 	sb *sandbox.Sandbox,
-	userRequestedImage string,
-	imageID storage.StorageImageID,
+	image *containerImageResult,
 	containerName, containerID string,
 ) (*storage.ContainerInfo, *idtools.IDMappings, error) {
 	labelOptions, err := ctr.SelinuxLabel(sb.ProcessLabel())
@@ -1639,6 +1637,47 @@ func (s *Server) createStorageContainer(
 
 	s.resourceStore.SetStageForResource(ctx, ctr.Name(), "container storage creation")
 
+	if rootfs := s.NativeRootfs(); rootfs != nil {
+		handlers, defaultRuntime := s.config.RuntimeHandlers()
+
+		handlerName := sb.RuntimeHandler()
+		if handlerName == "" {
+			handlerName = defaultRuntime
+		}
+
+		handler := handlers[handlerName]
+
+		namespaceContext, err := s.contextForNamespace(sb.Namespace())
+		if err != nil {
+			return nil, nil, err
+		}
+
+		containerInfo, err := rootfs.CreateNativeContainer(
+			ctx,
+			&namespaceContext,
+			&storage.NativeContainerSpec{
+				PodName:      sb.Name(),
+				PodID:        sb.ID(),
+				ImageRef:     image.userRequestedImage,
+				PolicyRef:    ctr.Config().GetImage().GetUserSpecifiedImage(),
+				ImageID:      image.imageID,
+				Manifest:     image.imgResult.Digest,
+				Name:         containerName,
+				ID:           containerID,
+				MetadataName: metadata.GetName(),
+				Attempt:      metadata.GetAttempt(),
+				IDMappings:   idMappingOptions,
+				Privileged:   ctr.Privileged(),
+				MetadataOnly: handler != nil && handler.RuntimePullImage,
+			},
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		return &containerInfo, containerIDMappings, nil
+	}
+
 	runtimeSvc, err := s.StorageRuntimeServer(sb)
 	if err != nil {
 		return nil, nil, err
@@ -1646,7 +1685,7 @@ func (s *Server) createStorageContainer(
 
 	containerInfo, err := runtimeSvc.CreateContainer(s.config.SystemContext,
 		sb.Name(), sb.ID(),
-		userRequestedImage, imageID,
+		image.userRequestedImage, image.imageID,
 		containerName, containerID,
 		metadata.GetName(),
 		metadata.GetAttempt(),
@@ -1681,7 +1720,18 @@ func (s *Server) resolveAndVerifyContainerImage(
 	}
 
 	if id := imageService.HeuristicallyTryResolvingStringAsIDPrefix(userRequestedImage); id != nil {
-		imgResult, err = imageService.ImageStatusByID(s.config.SystemContext, *id)
+		if s.NativeRootfs() == nil {
+			imgResult, err = imageService.ImageStatusByID(s.config.SystemContext, *id)
+		} else {
+			imgResult, err = storage.NativeImageForUse(
+				ctx,
+				imageService,
+				ctr.Config().GetImage().GetUserSpecifiedImage(),
+				userRequestedImage,
+				*id,
+			)
+		}
+
 		if err != nil {
 			return nil, err
 		}
@@ -1721,14 +1771,16 @@ func (s *Server) resolveAndVerifyContainerImage(
 		someRepoDigest = imgResult.RepoDigests[0]
 	}
 
-	if err := s.verifyImageSignature(
-		ctx,
-		sb.Metadata().GetNamespace(),
-		ctr.Config().GetImage().GetUserSpecifiedImage(),
-		imgResult,
-		sb,
-	); err != nil {
-		return nil, err
+	if s.NativeRootfs() == nil {
+		if err := s.verifyImageSignature(
+			ctx,
+			sb.Metadata().GetNamespace(),
+			ctr.Config().GetImage().GetUserSpecifiedImage(),
+			imgResult,
+			sb,
+		); err != nil {
+			return nil, err
+		}
 	}
 
 	return &containerImageResult{

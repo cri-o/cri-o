@@ -50,6 +50,7 @@ type ContainerServer struct {
 
 	runtime              *oci.Runtime
 	store                cstorage.Store
+	nativeRootfs         storage.NativeRootfs
 	storageImgSvcMgr     *storage.ImageServiceManager
 	storageRuntimeSvcMgr *storage.RuntimeServiceManager
 	ctrNameIndex         *registrar.Registrar
@@ -98,6 +99,10 @@ func (c *ContainerServer) Store() cstorage.Store {
 // N concurrent callers. All existing UnmountImage call sites use force=true, so
 // the lower ref count has no effect on cleanup.
 func (c *ContainerServer) MountImageByID(ctx context.Context, imageID string) (string, error) {
+	if c.nativeRootfs != nil {
+		return "", errors.New("native storage does not yet support image volume mounts")
+	}
+
 	mountOp, inProgress := func() (*mountOperation, bool) {
 		c.mountOperationsLock.Lock()
 		defer c.mountOperationsLock.Unlock()
@@ -178,13 +183,24 @@ func (c *ContainerServer) StorageImageManager() *storage.ImageServiceManager {
 
 // New creates a new ContainerServer with options provided.
 func New(ctx context.Context, configIface libconfig.Iface) (*ContainerServer, error) {
+	return NewWithNativeServices(ctx, configIface, nil)
+}
+
+// NewWithNativeServices takes ownership of any native services opened by the
+// backend switch and otherwise opens storage using the configuration.
+func NewWithNativeServices(
+	ctx context.Context,
+	configIface libconfig.Iface,
+	native *storage.NativeServices,
+) (_ *ContainerServer, retErr error) {
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, native.Close())
+		}
+	}()
+
 	if configIface == nil {
 		return nil, errors.New("provided config is nil")
-	}
-
-	store, err := configIface.GetStore()
-	if err != nil {
-		return nil, err
 	}
 
 	config := configIface.GetData()
@@ -193,6 +209,104 @@ func New(ctx context.Context, configIface libconfig.Iface) (*ContainerServer, er
 		return nil, errors.New("cannot create container server: interface is nil")
 	}
 
+	backend, err := config.ResolveImageBackend()
+	if err != nil {
+		return nil, err
+	}
+
+	var (
+		store                    cstorage.Store
+		nativeRootfs             storage.NativeRootfs
+		storageImageServiceMgr   *storage.ImageServiceManager
+		storageRuntimeServiceMgr *storage.RuntimeServiceManager
+	)
+
+	if backend == libconfig.ImageBackendNative {
+		if native == nil {
+			native, err = storage.NewNativeServices(ctx, config)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		nativeRootfs = native.Rootfs
+		storageImageServiceMgr = storage.NewImageServiceManager(ctx, native.Images, config)
+		storageRuntimeServiceMgr = storage.NewRuntimeServiceManager(
+			ctx,
+			nativeRootfs,
+			storageImageServiceMgr,
+			config,
+		)
+	} else {
+		if native != nil {
+			return nil, errors.New("cannot use native services with the legacy backend")
+		}
+
+		store, err = configIface.GetStore()
+		if err != nil {
+			return nil, err
+		}
+
+		if err := repairLegacyStore(ctx, config, store); err != nil {
+			return nil, err
+		}
+
+		storageImageServiceMgr, err = storage.GetImageServiceManager(ctx, store, nil, config)
+		if err != nil {
+			return nil, err
+		}
+
+		storageRuntimeServiceMgr, err = storage.GetRuntimeServiceManager(
+			ctx,
+			storageImageServiceMgr,
+			nil,
+			config,
+		)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	runtime, err := oci.New(config)
+	if err != nil {
+		return nil, err
+	}
+
+	newHooks, err := hooks.New(ctx, config.HooksDir, []string{})
+	if err != nil {
+		return nil, err
+	}
+
+	c := &ContainerServer{
+		runtime:              runtime,
+		store:                store,
+		nativeRootfs:         nativeRootfs,
+		storageImgSvcMgr:     storageImageServiceMgr,
+		storageRuntimeSvcMgr: storageRuntimeServiceMgr,
+		ctrNameIndex:         registrar.NewRegistrar(),
+		ctrIDIndex:           truncindex.NewTruncIndex([]string{}),
+		podNameIndex:         registrar.NewRegistrar(),
+		podIDIndex:           truncindex.NewTruncIndex([]string{}),
+		Hooks:                newHooks,
+		stateLock:            &sync.Mutex{},
+		state: &containerServerState{
+			containers:      memorystore.New[*oci.Container](),
+			infraContainers: memorystore.New[*oci.Container](),
+			sandboxes:       memorystore.New[*sandbox.Sandbox](),
+			processLevels:   make(map[string]int),
+		},
+		config:                    config,
+		mountOperationsInProgress: make(map[string]*mountOperation),
+		monitorCh:                 make(chan struct{}),
+	}
+	c.StatsServer = statsserver.New(ctx, c)
+
+	go c.probeMonitorProcesses(ctx)
+
+	return c, nil
+}
+
+func repairLegacyStore(ctx context.Context, config *libconfig.Config, store cstorage.Store) error {
 	if config.InternalRepair && ShutdownWasUnclean(config) {
 		graphRoot := store.GraphRoot()
 		log.Warnf(
@@ -223,73 +337,40 @@ func New(ctx context.Context, configIface libconfig.Iface) (*ContainerServer, er
 			log.Warnf(ctx, "Wiping storage directory %s because of unclean shutdown", graphRoot)
 			// This will fail if there are any containers currently running.
 			if err := RemoveStorageDirectory(config, store, false); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
 
-	storageImageServiceMgr, err := storage.GetImageServiceManager(ctx, store, nil, config)
-	if err != nil {
-		return nil, err
-	}
-
-	storageRuntimeServiceMgr, err := storage.GetRuntimeServiceManager(
-		ctx,
-		storageImageServiceMgr,
-		nil,
-		config,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	runtime, err := oci.New(config)
-	if err != nil {
-		return nil, err
-	}
-
-	newHooks, err := hooks.New(ctx, config.HooksDir, []string{})
-	if err != nil {
-		return nil, err
-	}
-
-	c := &ContainerServer{
-		runtime:              runtime,
-		store:                store,
-		storageImgSvcMgr:     storageImageServiceMgr,
-		storageRuntimeSvcMgr: storageRuntimeServiceMgr,
-		ctrNameIndex:         registrar.NewRegistrar(),
-		ctrIDIndex:           truncindex.NewTruncIndex([]string{}),
-		podNameIndex:         registrar.NewRegistrar(),
-		podIDIndex:           truncindex.NewTruncIndex([]string{}),
-		Hooks:                newHooks,
-		stateLock:            &sync.Mutex{},
-		state: &containerServerState{
-			containers:      memorystore.New[*oci.Container](),
-			infraContainers: memorystore.New[*oci.Container](),
-			sandboxes:       memorystore.New[*sandbox.Sandbox](),
-			processLevels:   make(map[string]int),
-		},
-		config:                    config,
-		mountOperationsInProgress: make(map[string]*mountOperation),
-		monitorCh:                 make(chan struct{}),
-	}
-	c.StatsServer = statsserver.New(ctx, c)
-
-	go c.probeMonitorProcesses(ctx)
-
-	return c, nil
+	return nil
 }
 
 // LoadSandbox loads a sandbox from the disk into the sandbox store.
 func (c *ContainerServer) LoadSandbox(
 	ctx context.Context,
 	id string,
+) (*sandbox.Sandbox, error) {
+	return c.loadSandbox(ctx, id, c.nativeRootfs != nil)
+}
+
+// LoadSandboxForStorageSwitch preserves namespace pins on a failed restore so
+// the switch can check for live processes before attempting cleanup.
+func (c *ContainerServer) LoadSandboxForStorageSwitch(
+	ctx context.Context,
+	id string,
+) (*sandbox.Sandbox, error) {
+	return c.loadSandbox(ctx, id, true)
+}
+
+func (c *ContainerServer) loadSandbox(
+	ctx context.Context,
+	id string,
+	preserveNamespaces bool,
 ) (sb *sandbox.Sandbox, retErr error) {
 	ctx, span := log.StartSpan(ctx)
 	defer span.End()
 
-	config, err := c.store.FromContainerDirectory(id, "config.json")
+	config, err := c.storedContainerSpec(id)
 	if err != nil {
 		return nil, err
 	}
@@ -297,6 +378,10 @@ func (c *ContainerServer) LoadSandbox(
 	var m rspec.Spec
 	if err := json.Unmarshal(config, &m); err != nil {
 		return nil, fmt.Errorf("error unmarshalling sandbox spec: %w", err)
+	}
+
+	if preserveNamespaces && (m.Process == nil || m.Linux == nil) {
+		return nil, errors.New("sandbox spec requires process and Linux configuration")
 	}
 
 	labels := make(map[string]string)
@@ -457,7 +542,7 @@ func (c *ContainerServer) LoadSandbox(
 	}
 
 	defer func() {
-		if retErr != nil {
+		if retErr != nil && !preserveNamespaces {
 			if err := sb.RemoveManagedNamespaces(); err != nil {
 				log.Warnf(ctx, "Failed to remove namespaces: %v", err)
 			}
@@ -476,12 +561,12 @@ func (c *ContainerServer) LoadSandbox(
 		}
 	}()
 
-	sandboxPath, err := c.store.ContainerRunDirectory(id)
+	sandboxPath, err := c.storedContainerRunDir(id)
 	if err != nil {
 		return sb, err
 	}
 
-	sandboxDir, err := c.store.ContainerDirectory(id)
+	sandboxDir, err := c.storedContainerDir(id)
 	if err != nil {
 		return sb, err
 	}
@@ -655,7 +740,7 @@ func (c *ContainerServer) LoadContainer(ctx context.Context, id string) (retErr 
 	ctx, span := log.StartSpan(ctx)
 	defer span.End()
 
-	config, err := c.store.FromContainerDirectory(id, "config.json")
+	config, err := c.storedContainerSpec(id)
 	if err != nil {
 		return err
 	}
@@ -706,12 +791,12 @@ func (c *ContainerServer) LoadContainer(ctx context.Context, id string) (retErr 
 	stdin := isTrue(m.Annotations[annotations.Stdin])
 	stdinOnce := isTrue(m.Annotations[annotations.StdinOnce])
 
-	containerPath, err := c.store.ContainerRunDirectory(id)
+	containerPath, err := c.storedContainerRunDir(id)
 	if err != nil {
 		return err
 	}
 
-	containerDir, err := c.store.ContainerDirectory(id)
+	containerDir, err := c.storedContainerDir(id)
 	if err != nil {
 		return err
 	}
@@ -815,10 +900,20 @@ func (c *ContainerServer) LoadContainer(ctx context.Context, id string) (retErr 
 		return fmt.Errorf("error reading container state from disk %q: %w", ctr.ID(), err)
 	}
 
-	// We write back the state because it is possible that crio did not have a chance to
-	// read the exit file and persist exit code into the state on reboot.
-	if err := c.ContainerStateToDiskWithUpdate(ctx, ctr); err != nil {
-		return fmt.Errorf("failed to write container state to disk %q: %w", ctr.ID(), err)
+	if c.nativeRootfs != nil && ctr.State().CheckpointRestore != "" {
+		ctr.SetRestore(true)
+
+		if ctr.CheckpointRestorePending() {
+			ctr.SetRestoreArchivePath(filepath.Join(ctr.Dir(), NativeCheckpointInput))
+		}
+	}
+
+	if !ctr.CheckpointRestorePending() {
+		// The runtime owns the state once the restore attempt has started.
+		// It may have written an exit file just before CRI-O went down.
+		if err := c.ContainerStateToDiskWithUpdate(ctx, ctr); err != nil {
+			return fmt.Errorf("failed to write container state to disk %q: %w", ctr.ID(), err)
+		}
 	}
 
 	ctr.SetCreated()
@@ -871,16 +966,30 @@ func (c *ContainerServer) ContainerStateToDiskWithUpdate(
 // ContainerStateToDisk writes the container's state information to a JSON file
 // on disk.
 func (c *ContainerServer) ContainerStateToDisk(ctx context.Context, ctr *oci.Container) error {
-	jsonSource, err := ioutils.NewAtomicFileWriter(ctr.StatePath(), 0o644)
+	state, err := json.Marshal(ctr.State())
 	if err != nil {
 		return err
 	}
 
-	defer jsonSource.Close()
+	return ioutils.AtomicWriteFile(ctr.StatePath(), state, 0o644)
+}
 
-	enc := json.NewEncoder(jsonSource)
+// PersistNativeCheckpointState commits the restore phase with the staged input.
+func (c *ContainerServer) PersistNativeCheckpointState(
+	ctx context.Context,
+	ctr *oci.Container,
+) (published bool, _ error) {
+	dir, err := os.Open(ctr.Dir())
+	if err != nil {
+		return false, err
+	}
+	defer dir.Close()
 
-	return enc.Encode(ctr.State())
+	if err := c.ContainerStateToDisk(ctx, ctr); err != nil {
+		return false, err
+	}
+
+	return true, dir.Sync()
 }
 
 // ReserveContainerName holds a name for a container that is being created.
@@ -945,6 +1054,12 @@ func (c *ContainerServer) Shutdown() error {
 	defer recoverLogError()
 
 	close(c.monitorCh)
+
+	if c.nativeRootfs != nil {
+		c.StatsServer.Shutdown()
+
+		return c.nativeRootfs.Close()
+	}
 
 	_, err := c.store.Shutdown(false)
 	if err != nil && !errors.Is(err, cstorage.ErrLayerUsedByContainer) {

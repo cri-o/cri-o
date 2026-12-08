@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	metadata "github.com/checkpoint-restore/checkpointctl/lib"
@@ -35,6 +36,63 @@ func (s *Server) StartContainer(
 	}
 
 	if c.Restore() {
+		if s.NativeRootfs() != nil {
+			lock := c.CheckpointRestoreMutex()
+			lock.Lock()
+			defer lock.Unlock()
+
+			if !s.config.RestoreContainerEnabled() {
+				return nil, status.Error(
+					codes.FailedPrecondition,
+					"checkpoint restore support is disabled",
+				)
+			}
+
+			if !c.BeginCheckpointRestore() {
+				return nil, status.Errorf(
+					codes.FailedPrecondition,
+					"container %s has no pending restore",
+					c.ID(),
+				)
+			}
+
+			if published, err := s.PersistNativeCheckpointState(ctx, c); err != nil {
+				c.PrepareCheckpointRestore()
+
+				if published {
+					if _, rollbackErr := s.PersistNativeCheckpointState(
+						ctx,
+						c,
+					); rollbackErr != nil {
+						err = errors.Join(
+							err,
+							fmt.Errorf(
+								"persist rollback of checkpoint restore claim: %w",
+								rollbackErr,
+							),
+						)
+						// No runtime restore has run. If the pending phase cannot be made
+						// durable, remove the stored claim instead of leaving a false start.
+						if cleanupErr := s.DeleteStoredContainer(
+							ctx,
+							c.ID(),
+							"",
+						); cleanupErr != nil {
+							err = errors.Join(
+								err,
+								fmt.Errorf("clean up failed checkpoint claim: %w", cleanupErr),
+							)
+						} else {
+							s.ReleaseContainerName(ctx, c.Name())
+							s.removeContainer(ctx, c)
+						}
+					}
+				}
+
+				return nil, err
+			}
+		}
+
 		// If the create command found a checkpoint image, the container
 		// has the restore flag set to true. At this point we need to jump
 		// into the restore code.

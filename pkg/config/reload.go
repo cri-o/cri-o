@@ -25,7 +25,12 @@ func (c *Config) Reload(ctx context.Context) error {
 	log.Infof(ctx, "Reloading configuration")
 
 	// Reload the config
-	newConfig, err := DefaultConfig()
+	defaults := DefaultConfig
+	if c.ImageBackend == ImageBackendNative {
+		defaults = DefaultConfigWithoutStorage
+	}
+
+	newConfig, err := defaults()
 	if err != nil {
 		return fmt.Errorf("unable to create default config: %w", err)
 	}
@@ -206,6 +211,12 @@ func (c *Config) ReloadPinnedImages(newConfig *Config) {
 // ReloadRegistries reloads the registry configuration from the Configs
 // `SystemContext`. The method errors in case of any update failure.
 func (c *Config) ReloadRegistries() error {
+	if c.ImageBackend == ImageBackendNative {
+		// The native image service reads the effective registry configuration
+		// on each pull so it can apply changes without using the legacy cache.
+		return nil
+	}
+
 	registries, err := sysregistriesv2.TryUpdatingCache(c.SystemContext)
 	if err != nil {
 		return fmt.Errorf(

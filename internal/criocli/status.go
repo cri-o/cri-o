@@ -154,6 +154,14 @@ func info(c *cli.Context) error {
 	fmt.Printf("storage graph root: %s\n", info.StorageRoot)
 	fmt.Printf("storage image: %s\n", info.StorageImage)
 
+	if info.RegistryReloadError != "" {
+		fmt.Printf("registry reload error: %s\n", info.RegistryReloadError)
+	}
+
+	if info.PolicyReloadError != "" {
+		fmt.Printf("policy reload error: %s\n", info.PolicyReloadError)
+	}
+
 	fmt.Printf("default GID mappings (format <container>:<host>:<size>):\n")
 
 	for _, m := range info.DefaultIDMappings.Gids {

@@ -1,0 +1,60 @@
+diff --git a/vendor/go.podman.io/image/v5/pkg/sysregistriesv2/shortnames.go b/vendor/go.podman.io/image/v5/pkg/sysregistriesv2/shortnames.go
+index 0da7c693b..be70df1f5 100644
+--- a/vendor/go.podman.io/image/v5/pkg/sysregistriesv2/shortnames.go
++++ b/vendor/go.podman.io/image/v5/pkg/sysregistriesv2/shortnames.go
+@@ -133,0 +134,55 @@
++// ShortNameAlias is an effective alias and the file where it was configured.
++type ShortNameAlias struct {
++	Reference    reference.Named
++	ConfigOrigin string
++}
++
++// EffectiveShortNameAliases returns the nonempty aliases and their configuration origins.
++// As in ResolveShortNameAlias, an entry in the machine-generated file takes
++// precedence over the assembled registries.conf, including when it resets an alias.
++func EffectiveShortNameAliases(ctx *types.SystemContext) (map[string]ShortNameAlias, error) {
++	config, err := getConfig(ctx)
++	if err != nil {
++		return nil, err
++	}
++
++	aliases := make(map[string]ShortNameAlias)
++	for name, entry := range config.aliasCache.namedAliases {
++		if entry.value != nil {
++			aliases[name] = ShortNameAlias{Reference: entry.value, ConfigOrigin: entry.configOrigin}
++		}
++	}
++
++	confPath, err := shortNameAliasesConfPath(ctx)
++	if err != nil {
++		return nil, err
++	}
++	// An absent machine file cannot shadow the configured aliases. In that
++	// case, a query need not create the cache directory or the lock file.
++	if _, err := os.Stat(confPath); err != nil {
++		if os.IsNotExist(err) {
++			return aliases, nil
++		}
++		return nil, err
++	}
++	_, lock, err := shortNameAliasesConfPathAndLock(ctx)
++	if err != nil {
++		return nil, err
++	}
++	lock.RLock()
++	defer lock.Unlock()
++
++	_, machine, err := loadShortNameAliasConf(confPath)
++	if err != nil {
++		return nil, err
++	}
++	for name, entry := range machine.namedAliases {
++		if entry.value == nil {
++			delete(aliases, name)
++		} else {
++			aliases[name] = ShortNameAlias{Reference: entry.value, ConfigOrigin: entry.configOrigin}
++		}
++	}
++	return aliases, nil
++}
++

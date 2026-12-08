@@ -82,6 +82,7 @@ type Container struct {
 	stopKillLoopBegun     bool
 	pidns                 nsmgr.Namespace
 	restore               bool
+	restoreMutex          sync.Mutex
 	restoreArchivePath    string
 	restoreStorageImageID *storage.StorageImageID
 	resources             *types.ContainerResources
@@ -136,7 +137,8 @@ type ContainerState struct {
 	// is the same as the corresponding PID on the host.
 	InitStartTime string `json:"initStartTime,omitempty"`
 	// Checkpoint/Restore related states
-	CheckpointedAt time.Time `json:"checkpointedTime"`
+	CheckpointedAt    time.Time `json:"checkpointedTime"`
+	CheckpointRestore string    `json:"checkpointRestore,omitempty"`
 	// ContainerMonitorProcess is used to check the liveness of the container monitor.
 	// This is supposed to be immutable once set.
 	ContainerMonitorProcess *ContainerMonitorProcess `json:"containerMonitorProcess,omitempty"`
@@ -862,6 +864,76 @@ func (c *Container) Restore() bool {
 // SetRestore marks the container as being restored from a checkpoint.
 func (c *Container) SetRestore(restore bool) {
 	c.restore = restore
+}
+
+const (
+	checkpointRestorePending  = "pending"
+	checkpointRestoreStarted  = "started"
+	checkpointRestoreCanceled = "canceled"
+)
+
+// CheckpointRestoreMutex serializes runtime startup with stopping a restore.
+func (c *Container) CheckpointRestoreMutex() *sync.Mutex {
+	return &c.restoreMutex
+}
+
+// CheckpointRestorePending reports whether CRI-O still needs to start the
+// restored container.
+func (c *Container) CheckpointRestorePending() bool {
+	c.opLock.RLock()
+	defer c.opLock.RUnlock()
+
+	return c.state.CheckpointRestore == checkpointRestorePending
+}
+
+// PrepareCheckpointRestore records a pending native checkpoint restore.
+func (c *Container) PrepareCheckpointRestore() {
+	c.opLock.Lock()
+	defer c.opLock.Unlock()
+
+	c.state.CheckpointRestore = checkpointRestorePending
+	c.state.Status = ContainerStateCreated
+	c.state.Finished = time.Time{}
+	c.state.ExitCode = nil
+}
+
+// BeginCheckpointRestore claims the native checkpoint for one start attempt.
+func (c *Container) BeginCheckpointRestore() bool {
+	c.opLock.Lock()
+	defer c.opLock.Unlock()
+
+	if c.state.CheckpointRestore != checkpointRestorePending {
+		return false
+	}
+
+	c.state.CheckpointRestore = checkpointRestoreStarted
+
+	return true
+}
+
+// CheckpointRestoreCanceled reports whether stopping won the restore claim.
+func (c *Container) CheckpointRestoreCanceled() bool {
+	c.opLock.RLock()
+	defer c.opLock.RUnlock()
+
+	return c.state.CheckpointRestore == checkpointRestoreCanceled
+}
+
+// CancelCheckpointRestore stops a prepared container before runtime creation.
+func (c *Container) CancelCheckpointRestore() bool {
+	c.opLock.Lock()
+	defer c.opLock.Unlock()
+
+	if c.state.CheckpointRestore != checkpointRestorePending {
+		return false
+	}
+
+	c.state.CheckpointRestore = checkpointRestoreCanceled
+	c.state.Status = ContainerStateStopped
+	c.state.Finished = time.Now()
+	c.state.ExitCode = new(int32(0))
+
+	return true
 }
 
 // If Restore(), and the container is being restored from a local path, RestoreArchivePath returns that path.

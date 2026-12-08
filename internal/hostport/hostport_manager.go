@@ -35,10 +35,19 @@ type HostPortManager interface {
 	Remove(id string, hostportMappings []*PortMapping) error
 }
 
+// RemoveBySandboxID recovers rules when the original mappings are unavailable.
+func RemoveBySandboxID(manager HostPortManager, id string) error {
+	if recovery, ok := manager.(interface{ removeBySandboxID(string) error }); ok {
+		return recovery.removeBySandboxID(id)
+	}
+
+	return manager.Remove(id, nil)
+}
+
 // PortMapping represents a network port in a container.
 type PortMapping struct {
-	HostPort      int32
-	ContainerPort int32
-	Protocol      v1.Protocol
-	HostIP        string
+	HostPort      int32       `json:"HostPort"`
+	ContainerPort int32       `json:"ContainerPort"`
+	Protocol      v1.Protocol `json:"Protocol"`
+	HostIP        string      `json:"HostIP"`
 }

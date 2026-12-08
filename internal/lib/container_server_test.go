@@ -49,8 +49,8 @@ var _ = t.Describe("ContainerServer", func() {
 
 			// Specify mocks
 			gomock.InOrder(
-				libMock.EXPECT().GetStore().Return(storeMock, nil),
 				libMock.EXPECT().GetData().Return(config),
+				libMock.EXPECT().GetStore().Return(storeMock, nil),
 			)
 
 			// When
@@ -64,6 +64,7 @@ var _ = t.Describe("ContainerServer", func() {
 		It("should fail when GetStore fails", func() {
 			// Given
 			gomock.InOrder(
+				libMock.EXPECT().GetData().Return(&libconfig.Config{}),
 				libMock.EXPECT().GetStore().Return(nil, t.TestError),
 			)
 

@@ -31,6 +31,13 @@ func assembleTemplateString(displayAllConfig bool, c *Config) string {
 	// [crio] configuration
 	templateString += crioTemplateString(crioRootConfig, "", displayAllConfig, crioTemplateConfig)
 
+	templateString += crioTemplateString(
+		crioStoreConfig,
+		"[crio.store]\n\n",
+		displayAllConfig,
+		crioTemplateConfig,
+	)
+
 	// [crio.api] configuration
 	templateString += crioTemplateString(
 		crioAPIConfig,
@@ -142,6 +149,7 @@ type templateGroup int32
 
 const (
 	crioRootConfig templateGroup = iota + 1
+	crioStoreConfig
 	crioAPIConfig
 	crioRuntimeConfig
 	crioCheckpointRestoreConfig
@@ -160,12 +168,51 @@ type templateConfigValue struct {
 }
 
 func initCrioTemplateConfig(c *Config) ([]*templateConfigValue, error) {
-	dc, err := DefaultConfig()
+	dc, err := DefaultConfigWithoutStorage()
 	if err != nil {
 		return nil, err
 	}
 
+	backend, err := c.ResolveImageBackend()
+	if err != nil {
+		return nil, err
+	}
+
+	if backend == ImageBackendLegacy {
+		if err := dc.ApplyStorageDefaults(); err != nil {
+			return nil, err
+		}
+	}
+
 	crioTemplateConfig := []*templateConfigValue{
+		{
+			templateString: templateStringCrioImageBackend,
+			group:          crioRootConfig,
+			isDefaultValue: backend == ImageBackendLegacy,
+		},
+		{
+			templateString: templateStringNativeStoreRoot,
+			group:          crioStoreConfig,
+			isDefaultValue: dc.NativeStore.Root == c.NativeStore.Root,
+		},
+		{
+			templateString: templateStringNativeStoreRunRoot,
+			group:          crioStoreConfig,
+			isDefaultValue: dc.NativeStore.RunRoot == c.NativeStore.RunRoot,
+		},
+		{
+			templateString: templateStringNativeImageStore,
+			group:          crioStoreConfig,
+			isDefaultValue: dc.NativeStore.ImageStore == c.NativeStore.ImageStore,
+		},
+		{
+			templateString: templateStringNativeAdditionalStores,
+			group:          crioStoreConfig,
+			isDefaultValue: slices.Equal(
+				dc.NativeStore.AdditionalStores,
+				c.NativeStore.AdditionalStores,
+			),
+		},
 		{
 			templateString: templateStringCrioRoot,
 			group:          crioRootConfig,
@@ -594,6 +641,21 @@ func initCrioTemplateConfig(c *Config) ([]*templateConfigValue, error) {
 			isDefaultValue: simpleEqual(dc.DefaultTransport, c.DefaultTransport),
 		},
 		{
+			templateString: templateStringCrioImageRegistriesConf,
+			group:          crioImageConfig,
+			isDefaultValue: dc.RegistriesConf == c.RegistriesConf,
+		},
+		{
+			templateString: templateStringCrioImageRegistriesConfDir,
+			group:          crioImageConfig,
+			isDefaultValue: dc.RegistriesConfDir == c.RegistriesConfDir,
+		},
+		{
+			templateString: templateStringCrioImageMaxParallelLayerDownloads,
+			group:          crioImageConfig,
+			isDefaultValue: dc.MaxParallelLayerDownloads == c.MaxParallelLayerDownloads,
+		},
+		{
 			templateString: templateStringCrioImageGlobalAuthFile,
 			group:          crioImageConfig,
 			isDefaultValue: simpleEqual(dc.GlobalAuthFile, c.GlobalAuthFile),
@@ -868,13 +930,39 @@ const templateStringPrefix = `# The CRI-O configuration file specifies all of th
 # are explicitly mentioned with: 'This option supports live configuration
 # reload'.
 
-# CRI-O reads its storage defaults from the containers-storage.conf(5) file
+# The legacy backend reads its storage defaults from the containers-storage.conf(5) file
 # located at /etc/containers/storage.conf. Modify this storage configuration if
 # you want to change the system's defaults. If you want to modify storage just
 # for CRI-O, you can change the storage configuration options here.
 `
 
 const templateStringCrio = `[crio]
+
+`
+
+const templateStringCrioImageBackend = `# Select the image and root filesystem backend. Native is experimental.
+{{ $.Comment }}image_backend = "{{ .ImageBackend }}"
+
+`
+
+const templateStringNativeStoreRoot = `# Persistent root for native storage.
+{{ $.Comment }}root = {{ printf "%q" .NativeStore.Root }}
+
+`
+
+const templateStringNativeStoreRunRoot = `# Volatile root for native container state.
+{{ $.Comment }}runroot = {{ printf "%q" .NativeStore.RunRoot }}
+
+`
+
+const templateStringNativeImageStore = `# Optional separate root for native images and layers.
+{{ $.Comment }}imagestore = {{ printf "%q" .NativeStore.ImageStore }}
+
+`
+
+const templateStringNativeAdditionalStores = `# Additional read-only native image stores, searched in order.
+{{ $.Comment }}additional_stores = [
+{{ range $path := .NativeStore.AdditionalStores }}{{ $.Comment }}{{ printf "\t%q,\n" $path }}{{ end }}{{ $.Comment }}]
 
 `
 
@@ -1678,6 +1766,21 @@ const templateStringCrioImageDefaultTransport = `# Default transport for pulling
 
 `
 
+const templateStringCrioImageRegistriesConf = `# Registry rules for the native backend.
+{{ $.Comment }}registries_conf = {{ printf "%q" .RegistriesConf }}
+
+`
+
+const templateStringCrioImageRegistriesConfDir = `# Registry configuration drop-ins for the native backend.
+{{ $.Comment }}registries_conf_dir = {{ printf "%q" .RegistriesConfDir }}
+
+`
+
+const templateStringCrioImageMaxParallelLayerDownloads = `# Maximum number of layers transferred concurrently per native image pull.
+{{ $.Comment }}max_parallel_layer_downloads = {{ .MaxParallelLayerDownloads }}
+
+`
+
 const templateStringCrioImageGlobalAuthFile = `# The path to a file containing credentials necessary for pulling images from
 # secure registries. The file is similar to that of /var/lib/kubelet/config.json
 {{ $.Comment }}global_auth_file = "{{ .GlobalAuthFile }}"
@@ -1717,10 +1820,9 @@ const templateStringCrioImagePinnedImages = `# List of images and OCI artifacts 
 `
 
 const templateStringCrioImageSignaturePolicy = `# Path to the file which decides what sort of policy we use when deciding
-# whether or not to trust an image that we've pulled. It is not recommended that
-# this option be used, as the default behavior of using the system-wide default
-# policy (i.e., /etc/containers/policy.json) is most often preferred. Please
-# refer to containers-policy.json(5) for more details.
+# whether to trust an image. An empty value selects the backend's default.
+# The legacy backend uses the system containers policy search path. The
+# native backend requires /etc/crio/policy.json. See containers-policy.json(5).
 {{ $.Comment }}signature_policy = "{{ .SignaturePolicyPath }}"
 
 `

@@ -6,6 +6,7 @@ _cli_bash_autocomplete() {
 complete
 completion
 config
+image
 man
 markdown
 md
@@ -66,6 +67,7 @@ h
 --grpc-max-send-msg-size
 --hooks-dir
 --hostnetwork-disable-selinux
+--image-backend
 --image-volumes
 --imagestore
 --included-pod-metrics

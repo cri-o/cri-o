@@ -50,6 +50,19 @@ func mergeConfig(config *libconfig.Config, ctx *cli.Context) error {
 		return err
 	}
 
+	if ctx.IsSet("image-backend") {
+		config.ImageBackend = libconfig.ImageBackend(ctx.String("image-backend"))
+	}
+
+	// These commands resolve storage defaults after parsing their own flags.
+	switch ctx.Args().First() {
+	case "check", "image":
+	default:
+		if err := config.ApplyStorageDefaults(); err != nil {
+			return fmt.Errorf("apply storage defaults: %w", err)
+		}
+	}
+
 	mergeRootConfig(config, ctx)
 	mergeImageConfig(config, ctx)
 
@@ -740,7 +753,7 @@ func mergeNRIConfig(config *libconfig.Config, ctx *cli.Context) {
 }
 
 func GetFlagsAndMetadata() ([]cli.Flag, map[string]any, error) {
-	config, err := libconfig.DefaultConfig()
+	config, err := libconfig.DefaultConfigWithoutStorage()
 	if err != nil {
 		return nil, nil, fmt.Errorf("error loading server config: %w", err)
 	}
@@ -893,6 +906,11 @@ func getCrioFlags(defConf *libconfig.Config) []cli.Flag {
 			Value:     defConf.SignaturePolicyDir,
 			EnvVars:   []string{"CONTAINER_SIGNATURE_POLICY_DIR"},
 			TakesFile: true,
+		},
+		&cli.StringFlag{
+			Name:  "image-backend",
+			Value: string(defConf.ImageBackend),
+			Usage: "Select the image and root filesystem backend (legacy or experimental native).",
 		},
 		&cli.StringFlag{
 			Name:      "root",

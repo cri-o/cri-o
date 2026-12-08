@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	"go.podman.io/storage/pkg/truncindex"
 	"google.golang.org/grpc/codes"
@@ -58,6 +59,34 @@ func (s *Server) stopContainer(ctx context.Context, ctr *oci.Container, timeout 
 	defer span.End()
 
 	sb := s.getSandbox(ctx, ctr.Sandbox())
+
+	if s.NativeRootfs() != nil && ctr.Restore() {
+		lock := ctr.CheckpointRestoreMutex()
+		lock.Lock()
+		defer lock.Unlock()
+
+		alreadyCanceled := ctr.CheckpointRestoreCanceled()
+		if ctr.CancelCheckpointRestore() || alreadyCanceled {
+			if published, err := s.PersistNativeCheckpointState(ctx, ctr); err != nil {
+				if !published && !alreadyCanceled {
+					ctr.PrepareCheckpointRestore()
+				}
+
+				return err
+			}
+
+			if err := os.Remove(
+				ctr.RestoreArchivePath(),
+			); err != nil &&
+				!errors.Is(err, os.ErrNotExist) {
+				log.Warnf(ctx, "Removing private checkpoint input for %s: %v", ctr.ID(), err)
+			}
+
+			s.postStopCleanup(ctx, ctr, sb, nil)
+
+			return nil
+		}
+	}
 
 	hooks := s.hooksRetriever.Get(ctx, sb.RuntimeHandler(), sb.Annotations())
 	if hooks != nil {

@@ -34,15 +34,15 @@ func (s *Server) PullSecurityProfile(
 		return nil, err
 	}
 
-	credentials, err := credentialsFromAuth(req.GetAuth())
-	if err != nil {
-		log.Debugf(ctx, "Error decoding authentication for security profile %s: %v", ref, err)
+	native := s.NativeRootfs() != nil
+	if err := setSecurityProfileCredentials(&sourceCtx, ref, req.GetAuth(), native); err != nil {
+		log.Debugf(ctx, "Unable to use authentication for security profile %s: %v", ref, err)
+
+		if native && namespace != "" {
+			s.removeNamespacedAuthFile(ctx, ref, namespace)
+		}
 
 		return nil, err
-	}
-
-	if credentials.Username != "" {
-		sourceCtx.DockerAuthConfig = &credentials
 	}
 
 	sourceCtx.DockerLogMirrorChoice = true
@@ -76,6 +76,35 @@ func (s *Server) PullSecurityProfile(
 	}
 
 	return &types.PullSecurityProfileResponse{Cached: cached}, nil
+}
+
+func setSecurityProfileCredentials(
+	sys *imageTypes.SystemContext,
+	ref string,
+	auth *types.AuthConfig,
+	native bool,
+) error {
+	credentials, err := credentialsFromAuth(auth)
+	if err != nil {
+		return err
+	}
+
+	if native {
+		if err := matchRegistryCredentials(ref, auth.GetServerAddress()); err != nil {
+			return err
+		}
+
+		credentials.IdentityToken = auth.GetIdentityToken()
+		if token := auth.GetRegistryToken(); token != "" {
+			sys.DockerBearerRegistryToken = token
+		}
+	}
+
+	if credentials.Username != "" || credentials.IdentityToken != "" {
+		sys.DockerAuthConfig = &credentials
+	}
+
+	return nil
 }
 
 // removeNamespacedAuthFile removes the namespaced auth file of a request that

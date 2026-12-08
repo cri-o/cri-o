@@ -26,6 +26,10 @@ func (s *Server) stopPodSandbox(ctx context.Context, sb *sandbox.Sandbox) error 
 	stopMutex.Lock()
 	defer stopMutex.Unlock()
 
+	if err := s.checkFailedNativeSandboxWorkloadsStopped(sb.ID()); err != nil {
+		return err
+	}
+
 	// Unlink logs if they were linked
 	sbAnnotations := sb.Annotations()
 	if emptyDirVolName, ok := v2.GetAnnotationValue(sbAnnotations, v2.LinkLogs); ok {

@@ -4,11 +4,15 @@ _cli_zsh_autocomplete() {
   cmds=(
         "check:Check CRI-O storage directory for errors.
 
-This command can also repair damaged containers, images and layers.
+On the legacy backend, this command can also repair damaged containers,
+images and layers.
 
 By default, the data integrity of the storage directory is verified,
 which can be an I/O and CPU-intensive operation. The --quick option
 can be used to reduce the number of checks run.
+
+The native backend supports only --quick, which checks published image
+records and unpacked layer metadata.
 
 When using the --repair option, especially with the --force option,
 CRI-O and any currently running containers should be stopped if
@@ -26,12 +30,13 @@ best if CRI-O and any currently running containers are stopped."
         'config:Outputs a commented version of the configuration file that could be used
 by CRI-O. This allows you to save you current configuration setup and then load
 it later with **--config**. Global options will modify the output.'
+        'image:Manage images in CRI-O storage'
         'man:Generate the man page documentation.'
         'markdown:Generate the markdown documentation.'
         'md:Generate the markdown documentation.'
         'status:Display status information'
         'version:display detailed version information'
-        "wipe:wipe CRI-O's container and image storage"
+        'wipe:Wipe CRI-O storage while CRI-O is stopped. Native storage requires --force.'
         'help:Shows a list of commands or help for one command'
         'h:Shows a list of commands or help for one command'
   )
@@ -91,6 +96,7 @@ it later with **--config**. Global options will modify the output.'
         '--grpc-max-send-msg-size'
         '--hooks-dir'
         '--hostnetwork-disable-selinux'
+        '--image-backend'
         '--image-volumes'
         '--imagestore'
         '--included-pod-metrics'

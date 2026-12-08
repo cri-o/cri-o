@@ -8,6 +8,7 @@ import (
 	"go.podman.io/storage"
 
 	"github.com/cri-o/cri-o/internal/lib"
+	libconfig "github.com/cri-o/cri-o/pkg/config"
 	"github.com/cri-o/cri-o/utils"
 )
 
@@ -18,6 +19,10 @@ var CheckCommand = &cli.Command{
 	Usage:  usageText,
 	Action: crioCheck,
 	Flags: []cli.Flag{
+		&cli.StringFlag{
+			Name:  "backend",
+			Usage: "Check the supplied legacy configuration for compatibility with the specified backend",
+		},
 		&cli.StringFlag{
 			Name:    "age",
 			Aliases: []string{"a"},
@@ -51,6 +56,27 @@ func crioCheck(c *cli.Context) error {
 	config, err := GetConfigFromContext(c)
 	if err != nil {
 		return fmt.Errorf("unable to load configuration: %w", err)
+	}
+
+	if c.IsSet("backend") {
+		if libconfig.ImageBackend(c.String("backend")) != libconfig.ImageBackendNative {
+			return fmt.Errorf("unsupported preflight backend %q", c.String("backend"))
+		}
+
+		return nativePreflight(c, config)
+	}
+
+	backend, err := config.ResolveImageBackend()
+	if err != nil {
+		return err
+	}
+
+	if err := config.ApplyStorageDefaults(); err != nil {
+		return fmt.Errorf("apply storage defaults: %w", err)
+	}
+
+	if backend == libconfig.ImageBackendNative {
+		return nativeCheck(c, &config.NativeStore)
 	}
 
 	store, err := config.GetStore()
@@ -189,11 +215,15 @@ func crioCheck(c *cli.Context) error {
 // incorrect.
 var usageText = `Check CRI-O storage directory for errors.
 
-This command can also repair damaged containers, images and layers.
+On the legacy backend, this command can also repair damaged containers,
+images and layers.
 
 By default, the data integrity of the storage directory is verified,
 which can be an I/O and CPU-intensive operation. The --quick option
 can be used to reduce the number of checks run.
+
+The native backend supports only --quick, which checks published image
+records and unpacked layer metadata.
 
 When using the --repair option, especially with the --force option,
 CRI-O and any currently running containers should be stopped if

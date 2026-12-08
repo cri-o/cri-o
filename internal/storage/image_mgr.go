@@ -41,11 +41,20 @@ func (i *ImageServiceManager) GetImageService(sb SandboxInfo) (ImageServer, erro
 		return i.imageService, nil
 	}
 
-	runtimes, _ := i.serverConfig.RuntimeHandlers()
+	runtimes, fallback := i.serverConfig.RuntimeHandlers()
 
-	r, ok := runtimes[sb.RuntimeHandler()]
+	handler := sb.RuntimeHandler()
+	if i.serverConfig.ImageBackend == config.ImageBackendNative && handler == "" {
+		handler = fallback
+	}
+
+	r, ok := runtimes[handler]
 	if !ok || !r.RuntimePullImage {
 		return i.imageService, nil
+	}
+
+	if i.serverConfig.ImageBackend == config.ImageBackendNative {
+		return ImageServerForRuntimePull(i.imageService, sb.ID()), nil
 	}
 
 	i.imageServiceRPLock.RLock()
@@ -150,26 +159,64 @@ type IDPrefixMatch struct {
 // image store and returns all matches, each paired with the ImageServer it was
 // found in, allowing direct calls to the right store.
 func (i *ImageServiceManager) HeuristicallyTryResolvingStringAsIDPrefix(
-	heuristicInput string,
+	input string,
 ) []IDPrefixMatch {
+	matches, err := i.resolveImageIDPrefix(input, false)
+	if err != nil {
+		return nil
+	}
+
+	return matches
+}
+
+// ResolveImageIDPrefix preserves ambiguity and read errors for image removal.
+func (i *ImageServiceManager) ResolveImageIDPrefix(input string) ([]IDPrefixMatch, error) {
+	return i.resolveImageIDPrefix(input, true)
+}
+
+func (i *ImageServiceManager) resolveImageIDPrefix(
+	input string,
+	reportErrors bool,
+) ([]IDPrefixMatch, error) {
 	var matches []IDPrefixMatch
 
-	if id := i.imageService.HeuristicallyTryResolvingStringAsIDPrefix(heuristicInput); id != nil {
-		matches = append(matches, IDPrefixMatch{ID: id, Server: i.imageService})
+	lookup := func(service ImageServer) error {
+		var id *StorageImageID
+
+		if resolver, ok := service.(interface {
+			ResolveImageIDPrefix(string) (*StorageImageID, error)
+		}); reportErrors && ok {
+			var err error
+
+			id, err = resolver.ResolveImageIDPrefix(input)
+			if err != nil {
+				return err
+			}
+		} else {
+			id = service.HeuristicallyTryResolvingStringAsIDPrefix(input)
+		}
+
+		if id != nil {
+			matches = append(matches, IDPrefixMatch{ID: id, Server: service})
+		}
+
+		return nil
+	}
+
+	if err := lookup(i.imageService); err != nil {
+		return nil, err
 	}
 
 	i.imageServiceRPLock.RLock()
 	defer i.imageServiceRPLock.RUnlock()
 
-	for index := range i.imageServiceRP {
-		if id := i.imageServiceRP[index].HeuristicallyTryResolvingStringAsIDPrefix(
-			heuristicInput,
-		); id != nil {
-			matches = append(matches, IDPrefixMatch{ID: id, Server: i.imageServiceRP[index]})
+	for _, service := range i.imageServiceRP {
+		if err := lookup(service); err != nil {
+			return nil, err
 		}
 	}
 
-	return matches
+	return matches, nil
 }
 
 func GetImageServiceManager(
@@ -188,12 +235,20 @@ func GetImageServiceManager(
 		return nil, errors.New("failed to assert imageService type")
 	}
 
+	return NewImageServiceManager(ctx, imgSvc, serverConfig), nil
+}
+
+func NewImageServiceManager(
+	ctx context.Context,
+	service ImageServer,
+	cfg *config.Config,
+) *ImageServiceManager {
 	return &ImageServiceManager{
 		ctx:            ctx,
-		serverConfig:   serverConfig,
-		imageService:   imgSvc,
+		serverConfig:   cfg,
+		imageService:   service,
 		imageServiceRP: make(map[string]*runtimePulledImageService),
-	}, nil
+	}
 }
 
 func (m *ImageServiceManager) SetStorageImageServer(server ImageServer) {

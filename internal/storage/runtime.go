@@ -14,6 +14,7 @@ import (
 	"go.podman.io/image/v5/types"
 	"go.podman.io/storage"
 
+	"github.com/cri-o/cri-o/internal/hostport"
 	"github.com/cri-o/cri-o/internal/log"
 )
 
@@ -163,8 +164,9 @@ type RuntimeContainerMetadata struct {
 	CreatedAt    int64  `json:"created-at"`           // Applicable to both PodSandboxes and Containers
 	Attempt      uint32 `json:"attempt,omitempty"`    // Applicable to both PodSandboxes and Containers
 	// Pod is true if this is the pod's infrastructure container.
-	Pod        bool `json:"pod,omitempty"`        // Applicable to both PodSandboxes and Containers
-	Privileged bool `json:"privileged,omitempty"` // Applicable to both PodSandboxes and Containers
+	HostPorts  []*hostport.PortMapping `json:"host-ports,omitempty"`
+	Pod        bool                    `json:"pod,omitempty"`        // Applicable to both PodSandboxes and Containers
+	Privileged bool                    `json:"privileged,omitempty"` // Applicable to both PodSandboxes and Containers
 	// ImageVolumeOf is the ID of the container using this container as an
 	// image volume. Image volumes are neither pod sandboxes nor containers
 	// from the CRI point of view.

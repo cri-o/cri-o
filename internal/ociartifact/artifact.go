@@ -33,6 +33,17 @@ type Artifact struct {
 	// pinned indicates whether this artifact should be excluded from
 	// garbage collection, based on the pinned_images configuration.
 	pinned bool
+	refs   []string
+}
+
+// NewStoredArtifact adapts a native artifact for existing CRI callers.
+func NewStoredArtifact(art *libartifact.Artifact, refs []string, pinned bool) *Artifact {
+	named, err := reference.ParseNormalizedNamed(art.Name)
+	if err != nil {
+		return &Artifact{Artifact: art, namedRef: unknownRef{}, refs: refs, pinned: pinned}
+	}
+
+	return &Artifact{Artifact: art, namedRef: named, refs: refs, pinned: pinned}
 }
 
 // newArtifact creates a new Artifact from a libartifact.Artifact.
@@ -98,6 +109,42 @@ func (a *Artifact) RootPath() string {
 
 // CRIImage returns an CRI image version of the artifact.
 func (a *Artifact) CRIImage() *critypes.Image {
+	if a.refs != nil {
+		info := &critypes.Image{
+			Id: a.Digest().Encoded(), Size: uint64(a.TotalSizeBytes()), Pinned: a.pinned,
+		}
+
+		var repository string
+
+		for _, ref := range a.refs {
+			if ref == a.Digest().Encoded() || digest.Digest(ref).Validate() == nil {
+				continue
+			}
+
+			named, err := reference.ParseNamed(ref)
+			if err != nil {
+				continue
+			}
+
+			if repository == "" {
+				repository = named.Name()
+			}
+
+			switch named.(type) {
+			case reference.Canonical:
+				info.RepoDigests = append(info.RepoDigests, ref)
+			case reference.Tagged:
+				info.RepoTags = append(info.RepoTags, ref)
+			}
+		}
+
+		if len(info.GetRepoDigests()) == 0 && repository != "" {
+			info.RepoDigests = []string{fmt.Sprintf("%s@%s", repository, a.Digest())}
+		}
+
+		return info
+	}
+
 	var repoTags []string
 	if taggedRef, ok := a.namedRef.(reference.Tagged); ok {
 		repoTags = []string{taggedRef.String()}

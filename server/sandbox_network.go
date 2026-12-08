@@ -6,9 +6,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/containernetworking/cni/libcni"
 	cnitypes "github.com/containernetworking/cni/pkg/types"
 	cnicurrent "github.com/containernetworking/cni/pkg/types/100"
 	"github.com/cri-o/ocicni/pkg/ocicni"
@@ -206,7 +208,15 @@ func (s *Server) networkStop(ctx context.Context, sb *sandbox.Sandbox) error {
 	ctx, span := log.StartSpan(ctx)
 	defer span.End()
 
-	if sb.HostNetwork() || sb.NetworkStopped() {
+	if sb.HostNetwork() {
+		return nil
+	}
+
+	if s.switchingStorage {
+		if _, done := s.switchNetworkDone.Load(sb.ID()); done {
+			return nil
+		}
+	} else if sb.NetworkStopped() {
 		return nil
 	}
 	// give a network stop call 1 minutes, half of a StopPod request timeout limit
@@ -217,6 +227,18 @@ func (s *Server) networkStop(ctx context.Context, sb *sandbox.Sandbox) error {
 	if err := s.hostportManager.Remove(sb.ID(), sb.PortMappings()); err != nil {
 		log.Warnf(ctx, "Failed to remove hostport for pod sandbox %s(%s): %v",
 			sb.Name(), sb.ID(), err)
+	}
+
+	if s.switchingStorage && sb.NetworkStopped() {
+		// A prior daemon may have completed DEL before the switch attempt.
+		// Leave attachments with even an unreadable cache entry for CNI to retry.
+		entries, err := os.ReadDir(cacheDir)
+		if os.IsNotExist(err) ||
+			err == nil && !slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
+				return strings.Contains(entry.Name(), "-"+sb.ID()+"-")
+			}) {
+			return nil
+		}
 	}
 
 	podNetwork, err := s.newPodNetwork(ctx, sb)
@@ -277,6 +299,17 @@ func (s *Server) networkStop(ctx context.Context, sb *sandbox.Sandbox) error {
 
 	// Always attempt CNI teardown to prevent IP leaks, even if netns is invalid.
 	if err := s.config.CNIPlugin().TearDownPodWithContext(stopCtx, podNetwork); err != nil {
+		if s.NativeRootfs() != nil || s.switchingStorage {
+			// A later attempt needs the network cache, namespace and
+			// sandbox record even if this DEL failed.
+			return fmt.Errorf(
+				"network teardown failed for pod sandbox %s(%s): %w",
+				sb.Name(),
+				sb.ID(),
+				err,
+			)
+		}
+
 		if !netnsValid {
 			// This is expected when the network namespace is missing/invalid.
 			log.Debugf(
@@ -331,7 +364,15 @@ func (s *Server) networkStop(ctx context.Context, sb *sandbox.Sandbox) error {
 		)
 	}
 
-	return sb.SetNetworkStopped(ctx, true)
+	if err := sb.SetNetworkStopped(ctx, true); err != nil {
+		return err
+	}
+
+	if s.switchingStorage {
+		s.switchNetworkDone.Store(sb.ID(), true)
+	}
+
+	return nil
 }
 
 // cleanupCNIResultFiles removes CNI result files for a given container ID.
@@ -429,12 +470,21 @@ func (s *Server) newPodNetwork(
 
 // networkGC cleans up any resources concerned with stale pods (pods not
 // included in validPods).
-func (s *Server) networkGC(ctx context.Context, validPods []*sandbox.Sandbox) error {
+func (s *Server) networkGC(
+	ctx context.Context,
+	validPods []*sandbox.Sandbox,
+	unrestoredPods map[string]*failedSandbox,
+) error {
 	_, span := log.StartSpan(ctx)
 	defer span.End()
 
+	preservedIDs := make([]string, 0, len(unrestoredPods))
+	for id := range unrestoredPods {
+		preservedIDs = append(preservedIDs, id)
+	}
+
 	return s.config.CNIPluginGC(ctx, func() ([]*ocicni.PodNetwork, error) {
-		validPodNetworks := make([]*ocicni.PodNetwork, len(validPods))
+		validPodNetworks := make([]*ocicni.PodNetwork, 0, len(validPods)+len(preservedIDs))
 
 		for i := range validPods {
 			podNetwork, err := s.newPodNetwork(ctx, validPods[i])
@@ -442,11 +492,41 @@ func (s *Server) networkGC(ctx context.Context, validPods []*sandbox.Sandbox) er
 				return nil, err
 			}
 
-			validPodNetworks[i] = &podNetwork
+			validPodNetworks = append(validPodNetworks, &podNetwork)
+		}
+
+		for _, id := range preservedIDs {
+			// A failed restore does not imply the sandbox has stopped.
+			podNetwork, err := cachedSandboxNetwork(id)
+			if err != nil {
+				return nil, err
+			}
+
+			validPodNetworks = append(validPodNetworks, &podNetwork)
 		}
 
 		return validPodNetworks, nil
 	})
+}
+
+func cachedSandboxNetwork(id string) (ocicni.PodNetwork, error) {
+	network := ocicni.PodNetwork{ID: id}
+
+	attachments, err := libcni.NewCNIConfig(nil, nil).GetCachedAttachments(id)
+	if err != nil {
+		return network, fmt.Errorf("load cached CNI attachments for sandbox %s: %w", id, err)
+	}
+
+	for _, attachment := range attachments {
+		network.Networks = append(network.Networks, ocicni.NetAttachment{
+			Name: attachment.Network, Ifname: attachment.IfName,
+		})
+		if network.NetNS == "" {
+			network.NetNS = attachment.NetNS
+		}
+	}
+
+	return network, nil
 }
 
 // WaitForCNIPlugin waits for the CNI plugin to be ready.

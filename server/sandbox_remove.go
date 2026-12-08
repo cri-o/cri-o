@@ -56,12 +56,22 @@ func (s *Server) removePodSandbox(ctx context.Context, sb *sandbox.Sandbox) erro
 	ctx, span := log.StartSpan(ctx)
 	defer span.End()
 
+	if err := s.checkFailedNativeSandboxWorkloadsStopped(sb.ID()); err != nil {
+		return err
+	}
+
 	containers := sb.Containers().List()
 
 	// Delete all the containers in the sandbox
 	for _, c := range containers {
 		if err := s.removeContainerInPod(ctx, sb, c); err != nil {
 			return err
+		}
+	}
+
+	if s.NativeRootfs() != nil {
+		if err := s.networkStop(ctx, sb); err != nil {
+			return fmt.Errorf("stop pod network before deleting native sandbox record: %w", err)
 		}
 	}
 
@@ -83,8 +93,10 @@ func (s *Server) removePodSandbox(ctx context.Context, sb *sandbox.Sandbox) erro
 	}
 
 	// Cleanup network resources for this pod
-	if err := s.networkStop(ctx, sb); err != nil {
-		return fmt.Errorf("stop pod network: %w", err)
+	if s.NativeRootfs() == nil {
+		if err := s.networkStop(ctx, sb); err != nil {
+			return fmt.Errorf("stop pod network: %w", err)
+		}
 	}
 
 	if err := sb.RemoveManagedNamespaces(); err != nil {

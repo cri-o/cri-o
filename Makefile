@@ -468,6 +468,12 @@ vendor: export GOSUMDB :=
 vendor: ## Update the vendored dependencies.
 	$(GO) mod tidy
 	$(GO) mod vendor
+	test "$$(git hash-object vendor/github.com/moby/go-archive/archive.go)" = 689720afaaf237d259e7260505a378edc39e8c9b
+	git apply --unidiff-zero hack/go-archive-xattr-filter.patch
+	test "$$(git hash-object vendor/oras.land/oras-go/v2/registry/remote/auth/client.go)" = 511afa844909bfd6e07ad39fd7c408df58089a5e
+	git apply --unidiff-zero hack/oras-token-client.patch
+	test "$$(git hash-object vendor/go.podman.io/image/v5/pkg/sysregistriesv2/shortnames.go)" = 0da7c693b8a6fd66a9f4ffa4f3e2d0b5fc6545ad
+	git apply --unidiff-zero hack/containers-image-effective-aliases.patch
 	$(GO) mod verify
 	$(GO) -C scripts mod tidy
 	$(GO) -C scripts mod verify

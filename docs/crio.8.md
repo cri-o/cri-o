@@ -63,6 +63,7 @@ crio
 [--help|-h]
 [--hooks-dir]=[value]
 [--hostnetwork-disable-selinux]
+[--image-backend]=[value]
 [--image-volumes]=[value]
 [--imagestore]=[value]
 [--included-pod-metrics]=[value]
@@ -307,6 +308,8 @@ crio [GLOBAL OPTIONS] command [COMMAND OPTIONS] [ARGUMENTS...]
 
 **--hostnetwork-disable-selinux**: Determines whether SELinux should be disabled within a pod when it is running in the host network namespace.
 
+**--image-backend**="": Select the image and root filesystem backend (legacy or experimental native). (default: "legacy")
+
 **--image-volumes**="": Image volume handling ('mkdir', 'bind', or 'ignore')
     1. mkdir: A directory is created inside the container root filesystem for
        the volumes.
@@ -493,11 +496,15 @@ crio [GLOBAL OPTIONS] command [COMMAND OPTIONS] [ARGUMENTS...]
 
 Check CRI-O storage directory for errors.
 
-This command can also repair damaged containers, images and layers.
+On the legacy backend, this command can also repair damaged containers,
+images and layers.
 
 By default, the data integrity of the storage directory is verified,
 which can be an I/O and CPU-intensive operation. The --quick option
 can be used to reduce the number of checks run.
+
+The native backend supports only --quick, which checks published image
+records and unpacked layer metadata.
 
 When using the --repair option, especially with the --force option,
 CRI-O and any currently running containers should be stopped if
@@ -512,6 +519,8 @@ used as a last resort, and similarly to the --repair option, it's
 best if CRI-O and any currently running containers are stopped.
 
 **--age, -a**="": Maximum allowed age for unreferenced layers (default: "24h")
+
+**--backend**="": Check the supplied legacy configuration for compatibility with the specified backend
 
 **--force, -f**: Remove damaged containers
 
@@ -532,6 +541,20 @@ by CRI-O. This allows you to save you current configuration setup and then load
 it later with **--config**. Global options will modify the output.
 
 **--default**: Output the default configuration (without taking into account any configuration options).
+
+## image
+
+Manage images in CRI-O storage
+
+### import
+
+Import images from a single-platform OCI layout directory or tar archive into native storage
+
+**--backend**="": Import into the native store even when the daemon uses legacy storage
+
+**--repository**="": Fully qualified repository for unqualified tags in the layout
+
+**--store**="": Build a separate native image store for read-only use
 
 ## man
 
@@ -587,9 +610,11 @@ display detailed version information
 
 ## wipe
 
-wipe CRI-O's container and image storage
+Wipe CRI-O storage while CRI-O is stopped. Native storage requires --force.
 
-**--force, -f**: force wipe by skipping the version check
+**--force, -f**: Wipe legacy storage regardless of version. With CRI-O stopped, clear the
+native store, including sandbox records awaiting network cleanup. Running
+containers and monitors prevent the wipe.
 
 ## help, h
 

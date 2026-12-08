@@ -63,6 +63,28 @@ var _ = t.Describe("SeccompOCIArtifact", func() {
 			Expect(res).To(BeNil())
 		})
 
+		It("uses the supplied puller only for the selected annotation", func() {
+			refs := []string{}
+			native := seccompociartifact.NewWithPuller(
+				func(_ context.Context, ref string) ([]byte, error) {
+					refs = append(refs, ref)
+
+					return []byte(testProfileContent), nil
+				},
+			)
+
+			profile, err := native.TryPull(context.Background(), "container", nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(profile).To(BeNil())
+
+			profile, err = native.TryPull(context.Background(), "container",
+				map[string]string{seccompociartifact.SeccompProfilePodAnnotation: "pod:release"},
+				map[string]string{v2.SeccompProfile: "image:release"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(profile).To(BeEquivalentTo(testProfileContent))
+			Expect(refs).To(Equal([]string{"pod:release"}))
+		})
+
 		It("should match image specific annotation for whole pod", func() {
 			// Given
 			gomock.InOrder(

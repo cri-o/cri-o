@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 
 	metadata "github.com/checkpoint-restore/checkpointctl/lib"
 	spec "github.com/opencontainers/runtime-spec/specs-go"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/cri-o/cri-o/internal/annotations"
 	"github.com/cri-o/cri-o/internal/factory/container"
+	"github.com/cri-o/cri-o/internal/lib"
 	"github.com/cri-o/cri-o/internal/lib/sandbox"
 	"github.com/cri-o/cri-o/internal/log"
 	"github.com/cri-o/cri-o/internal/storage"
@@ -58,8 +61,6 @@ func (s *Server) CRImportCheckpoint(
 	createConfig *types.ContainerConfig,
 	sb *sandbox.Sandbox, sandboxUID string,
 ) (ctrID string, retErr error) {
-	var mountPoint string
-
 	// Ensure that the image to restore the checkpoint from has been provided.
 	if createConfig.GetImage() == nil || createConfig.GetImage().GetImage() == "" {
 		return "", errors.New(`attribute "image" missing from container definition`)
@@ -79,109 +80,34 @@ func (s *Server) CRImportCheckpoint(
 		return "", err
 	}
 
-	var restoreArchivePath string
-
-	if restoreStorageImageID != nil {
-		systemCtx, err := s.contextForNamespace(sb.Metadata().GetNamespace())
-		if err != nil {
-			return "", fmt.Errorf("get context for namespace: %w", err)
-		}
-		// WARNING: This hard-codes an assumption that SignaturePolicyPath set specifically for the namespace is never less restrictive
-		// than the default system-wide policy, i.e. that if an image is successfully pulled, it always conforms to the system-wide policy.
-		if systemCtx.SignaturePolicyPath != "" {
-			return "", fmt.Errorf(
-				"namespaced signature policy %s defined for pods in namespace %s; signature validation is not supported for container restore",
-				systemCtx.SignaturePolicyPath,
-				sb.Metadata().GetNamespace(),
-			)
-		}
-
-		log.Debugf(ctx, "Restoring from oci image %s", inputImage)
-
-		imageServer, err := s.StorageImageServer(sb)
-		if err != nil {
-			return "", err
-		}
-
-		// This is not out-of-process, but it is at least out of the CRI-O codebase; containers/storage uses raw strings.
-		mountPoint, err = imageServer.GetStore().
-			MountImage(restoreStorageImageID.IDStringForOutOfProcessConsumptionOnly(), nil, "")
-		if err != nil {
-			return "", err
-		}
-
-		log.Debugf(ctx, "Checkpoint image %s mounted at %v\n", restoreStorageImageID, mountPoint)
-
-		defer func() {
-			// This is not out-of-process, but it is at least out of the CRI-O codebase; containers/storage uses raw strings.
-			if _, err := imageServer.GetStore().
-				UnmountImage(restoreStorageImageID.IDStringForOutOfProcessConsumptionOnly(), true); err != nil {
-				log.Errorf(
-					ctx,
-					"Could not unmount checkpoint image %s: %q",
-					restoreStorageImageID,
-					err,
-				)
-			}
-		}()
-	} else {
-		// First get the container definition from the
-		// tarball to a temporary directory
-		archiveFile, err := os.Open(inputImage)
-		if err != nil {
-			return "", fmt.Errorf(
-				"failed to open checkpoint archive %s for import: %w",
-				inputImage,
-				err,
-			)
-		}
-		defer func(f *os.File) {
-			if err := f.Close(); err != nil {
-				log.Errorf(ctx, "Unable to close file %s: %q", f.Name(), err)
-			}
-		}(archiveFile)
-
-		restoreArchivePath = inputImage
-		options := &archive.TarOptions{
-			// Here we only need the files config.dump and spec.dump
-			ExcludePatterns: []string{
-				"artifacts",
-				"ctr.log",
-				metadata.RootFsDiffTar,
-				metadata.NetworkStatusFile,
-				metadata.DeletedFilesFile,
-				metadata.CheckpointDirectory,
-			},
-		}
-
-		mountPoint, err = os.MkdirTemp("", "checkpoint")
-		if err != nil {
-			return "", err
-		}
-
-		defer func() {
-			if err := os.RemoveAll(mountPoint); err != nil {
-				log.Errorf(ctx, "Could not recursively remove %s: %q", mountPoint, err)
-			}
-		}()
-
-		err = archive.Untar(archiveFile, mountPoint, options)
-		if err != nil {
-			return "", fmt.Errorf("unpacking of checkpoint archive %s failed: %w", mountPoint, err)
-		}
-
-		log.Debugf(ctx, "Unpacked checkpoint in %s", mountPoint)
+	source, err := s.openCheckpointSource(ctx, sb, createConfig.GetImage(), restoreStorageImageID)
+	if err != nil {
+		return "", err
 	}
+
+	defer func() {
+		if source.release != nil {
+			if err := source.release(); err != nil {
+				if retErr != nil {
+					retErr = errors.Join(retErr, err)
+				} else {
+					log.Warnf(ctx, "Removing checkpoint input for %s: %v", inputImage, err)
+				}
+			}
+		}
+	}()
+
+	mountPoint, restoreArchivePath := source.directory, source.archive
 
 	// Load spec.dump from temporary directory
 	dumpSpec := new(spec.Spec)
-	if _, err := metadata.ReadJSONFile(dumpSpec, mountPoint, metadata.SpecDumpFile); err != nil {
+	if err := s.readCheckpointJSON(dumpSpec, mountPoint, metadata.SpecDumpFile); err != nil {
 		return "", fmt.Errorf("failed to read %q: %w", metadata.SpecDumpFile, err)
 	}
 
 	// Load config.dump from temporary directory
 	config := new(metadata.ContainerConfig)
-	if _, err := metadata.ReadJSONFile(config, mountPoint, metadata.ConfigDumpFile); err != nil {
+	if err := s.readCheckpointJSON(config, mountPoint, metadata.ConfigDumpFile); err != nil {
 		return "", fmt.Errorf("failed to read %q: %w", metadata.ConfigDumpFile, err)
 	}
 
@@ -223,6 +149,10 @@ func (s *Server) CRImportCheckpoint(
 		rootFSImage = id.IDStringForOutOfProcessConsumptionOnly()
 	}
 
+	if s.NativeRootfs() != nil && strings.Contains(config.RootfsImageName, "@") {
+		rootFSImage = config.RootfsImageName
+	}
+
 	containerConfig := &types.ContainerConfig{
 		Metadata: &types.ContainerMetadata{
 			Name:    createConfig.GetMetadata().GetName(),
@@ -237,6 +167,10 @@ func (s *Server) CRImportCheckpoint(
 		},
 		Annotations: createAnnotations,
 		Labels:      createLabels,
+	}
+
+	if s.NativeRootfs() != nil {
+		containerConfig.Image.UserSpecifiedImage = config.RootfsImageName
 	}
 
 	if createConfig.GetLinux() != nil {
@@ -384,6 +318,47 @@ func (s *Server) CRImportCheckpoint(
 		}
 	}()
 
+	if s.NativeRootfs() != nil {
+		input := filepath.Join(newContainer.Dir(), lib.NativeCheckpointInput)
+		if restoreStorageImageID != nil {
+			if err := lib.SnapshotNativeCheckpoint(mountPoint, input); err != nil {
+				return "", err
+			}
+
+			if err := source.release(); err != nil {
+				return "", err
+			}
+
+			source.release = nil
+		} else {
+			// Publish the private, already synced archive without copying it
+			// again. A separately mounted container directory needs a copy.
+			if err := os.Link(restoreArchivePath, input); errors.Is(err, syscall.EXDEV) {
+				if err := lib.StageNativeCheckpoint(restoreArchivePath, input); err != nil {
+					return "", err
+				}
+			} else if err != nil {
+				return "", err
+			}
+		}
+
+		restoreArchivePath, restoreStorageImageID = input, nil
+	}
+
+	newContainer.SetCreated()
+	newContainer.SetRestore(true)
+	newContainer.SetRestoreArchivePath(restoreArchivePath)
+	newContainer.SetRestoreStorageImageID(restoreStorageImageID)
+	newContainer.SetCheckpointedAt(config.CheckpointedAt)
+
+	if s.NativeRootfs() != nil {
+		newContainer.PrepareCheckpointRestore()
+
+		if _, err := s.PersistNativeCheckpointState(ctx, newContainer); err != nil {
+			return "", err
+		}
+	}
+
 	s.addContainer(ctx, newContainer)
 
 	defer func() {
@@ -407,12 +382,6 @@ func (s *Server) CRImportCheckpoint(
 		}
 	}()
 
-	newContainer.SetCreated()
-	newContainer.SetRestore(true)
-	newContainer.SetRestoreArchivePath(restoreArchivePath)
-	newContainer.SetRestoreStorageImageID(restoreStorageImageID)
-	newContainer.SetCheckpointedAt(config.CheckpointedAt)
-
 	if isContextError(ctx.Err()) {
 		log.Infof(
 			ctx,
@@ -424,4 +393,139 @@ func (s *Server) CRImportCheckpoint(
 	}
 
 	return ctr.ID(), nil
+}
+
+func (s *Server) readCheckpointJSON(value any, directory, name string) error {
+	if s.NativeRootfs() != nil {
+		return lib.ReadNativeCheckpointJSON(directory, name, value)
+	}
+
+	_, err := metadata.ReadJSONFile(value, directory, name)
+
+	return err
+}
+
+type checkpointSource struct {
+	directory string
+	archive   string
+	release   func() error
+}
+
+func (s *Server) openCheckpointSource(
+	ctx context.Context,
+	sb *sandbox.Sandbox,
+	image *types.ImageSpec,
+	id *storage.StorageImageID,
+) (checkpointSource, error) {
+	if id == nil {
+		return s.openCheckpointArchive(image.GetImage())
+	}
+
+	systemCtx, err := s.contextForNamespace(sb.Namespace())
+	if err != nil {
+		return checkpointSource{}, fmt.Errorf("get context for namespace: %w", err)
+	}
+
+	if rootfs := s.NativeRootfs(); rootfs != nil {
+		path, release, err := rootfs.MountCheckpointImage(
+			ctx, &systemCtx, image.GetImage(), image.GetUserSpecifiedImage(), *id,
+		)
+
+		return checkpointSource{directory: path, release: release}, err
+	}
+
+	// Legacy checkpoint imports cannot verify a namespace-specific policy.
+	if systemCtx.SignaturePolicyPath != "" {
+		return checkpointSource{}, fmt.Errorf(
+			"namespaced signature policy %s defined for pods in namespace %s; signature validation is not supported for container restore",
+			systemCtx.SignaturePolicyPath,
+			sb.Namespace(),
+		)
+	}
+
+	imageServer, err := s.StorageImageServer(sb)
+	if err != nil {
+		return checkpointSource{}, err
+	}
+
+	rawID := id.IDStringForOutOfProcessConsumptionOnly()
+
+	path, err := imageServer.GetStore().MountImage(rawID, nil, "")
+	if err != nil {
+		return checkpointSource{}, err
+	}
+
+	release := func() error {
+		_, err := imageServer.GetStore().UnmountImage(rawID, true)
+
+		return err
+	}
+
+	return checkpointSource{directory: path, release: release}, nil
+}
+
+func (s *Server) openCheckpointArchive(input string) (_ checkpointSource, retErr error) {
+	rootfs := s.NativeRootfs()
+
+	var directory string
+
+	var err error
+
+	if rootfs != nil {
+		directory, err = rootfs.CreateCheckpointStaging()
+	} else {
+		directory, err = os.MkdirTemp("", "checkpoint")
+	}
+
+	if err != nil {
+		return checkpointSource{}, err
+	}
+
+	release := func() error { return os.RemoveAll(directory) }
+
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, release())
+		}
+	}()
+
+	if rootfs != nil {
+		path := filepath.Join(directory, lib.NativeCheckpointInput)
+		if err := lib.StageNativeCheckpoint(input, path); err != nil {
+			return checkpointSource{}, err
+		}
+
+		if err := lib.ImportNativeCheckpointMetadata(path, directory); err != nil {
+			return checkpointSource{}, err
+		}
+
+		return checkpointSource{directory: directory, archive: path, release: release}, nil
+	}
+
+	file, err := os.Open(input)
+	if err != nil {
+		return checkpointSource{}, fmt.Errorf(
+			"failed to open checkpoint archive %s for import: %w",
+			input,
+			err,
+		)
+	}
+	defer file.Close()
+
+	options := &archive.TarOptions{
+		// Read the configuration first. The legacy runtime extracts the payload at Start.
+		ExcludePatterns: []string{
+			"artifacts", "ctr.log", metadata.RootFsDiffTar, metadata.NetworkStatusFile,
+			metadata.DeletedFilesFile, metadata.CheckpointDirectory,
+		},
+	}
+	if err := archive.Untar(file, directory, options); err != nil {
+		return checkpointSource{}, fmt.Errorf(
+			"unpacking of checkpoint archive %s failed: %w",
+			directory,
+			err,
+		)
+	}
+
+	return checkpointSource{directory: directory, archive: input, release: release}, nil
 }

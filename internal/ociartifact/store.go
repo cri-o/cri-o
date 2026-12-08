@@ -54,6 +54,7 @@ type additionalStore struct {
 
 // Store is the main structure to build an artifact storage.
 type Store struct {
+	backend          Backend
 	libartifactStore LibartifactStore
 	impl             Impl
 
@@ -65,6 +66,19 @@ type Store struct {
 	// Access is via atomic.Pointer to allow concurrent reads during listing
 	// while the reload watcher updates the regexps.
 	pinnedImageRegexps atomic.Pointer[[]*regexp.Regexp]
+}
+
+// Backend supplies artifact records when images and artifacts share a store.
+type Backend interface {
+	List(context.Context) ([]*Artifact, error)
+	Status(context.Context, string) (*Artifact, error)
+	Remove(context.Context, string) error
+}
+
+type MountPath = libartTypes.BlobMountPath
+
+func NewWithBackend(backend Backend) *Store {
+	return &Store{backend: backend}
 }
 
 // NewStore creates a new OCI artifact store.
@@ -260,6 +274,10 @@ func (s *Store) EnsureNotContainerImage(ctx context.Context, ref types.ImageRefe
 
 // List creates a slice of all available artifacts.
 func (s *Store) List(ctx context.Context) (res []*Artifact, err error) {
+	if s.backend != nil {
+		return s.backend.List(ctx)
+	}
+
 	var arts []*Artifact
 
 	// Get from additional stores first (Prioritized)
@@ -312,6 +330,10 @@ func (s *Store) List(ctx context.Context) (res []*Artifact, err error) {
 // Status retrieves the artifact by referencing a name or digest.
 // Returns ErrNotFound if the artifact is not available.
 func (s *Store) Status(ctx context.Context, nameOrDigest string) (*Artifact, error) {
+	if s.backend != nil {
+		return s.backend.Status(ctx, nameOrDigest)
+	}
+
 	artRef, err := libart.NewArtifactStorageReference(nameOrDigest)
 	if err != nil {
 		return nil, fmt.Errorf("invalid nameOrDigest: %w", err)
@@ -344,6 +366,10 @@ func (s *Store) Status(ctx context.Context, nameOrDigest string) (*Artifact, err
 // Remove deletes a name or digest from the artifact store.
 // Returns ErrNotFound if the artifact is not available.
 func (s *Store) Remove(ctx context.Context, nameOrDigest string) error {
+	if s.backend != nil {
+		return s.backend.Remove(ctx, nameOrDigest)
+	}
+
 	artRef, err := libart.NewArtifactStorageReference(nameOrDigest)
 	if err != nil {
 		return fmt.Errorf("invalid nameOrDigest: %w", err)

@@ -148,6 +148,7 @@ func (s *Server) setPodSandboxMountLabel(
 	}
 
 	storageMetadata.SetMountLabel(mountLabel)
+	storageMetadata.HostPorts = convertPortMappings(sbox.Config().GetPortMappings())
 
 	return runtimeSvc.SetContainerMetadata(sbox.ID(), &storageMetadata)
 }

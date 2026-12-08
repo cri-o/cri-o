@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	json "github.com/json-iterator/go"
+	imageDigest "github.com/opencontainers/go-digest"
 	specs "github.com/opencontainers/image-spec/specs-go/v1"
 	istorage "go.podman.io/image/v5/storage"
 	"go.podman.io/storage"
@@ -131,6 +132,10 @@ func (s *Server) storageImageStatus(
 		spec.GetImage(),
 	)
 	if err != nil {
+		if s.NativeRootfs() != nil && imageDigest.Digest(spec.GetImage()).Validate() == nil {
+			return nil, nil
+		}
+
 		if len(spec.GetImage()) >= 3 && isHexString(spec.GetImage()) {
 			log.Debugf(
 				ctx,

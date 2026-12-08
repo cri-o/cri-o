@@ -83,54 +83,55 @@ var _ = t.Describe("Server", func() {
 			Expect(server).NotTo(BeNil())
 		})
 
-		It("should succeed with container restore", func() {
-			// Given
-			graphroot := t.MustTempDir("graphroot")
-			gomock.InOrder(
-				cniPluginMock.EXPECT().StatusWithContext(gomock.Any()).Return(nil),
-				libMock.EXPECT().GetData().Times(2).Return(serverConfig),
-				libMock.EXPECT().GetStore().Return(storeMock, nil),
-				libMock.EXPECT().GetData().Return(serverConfig),
-				storeMock.EXPECT().GraphRoot().Return(graphroot),
-				storeMock.EXPECT().Containers().
-					Return([]cstorage.Container{
-						{
-							ID:      "1111111111111111111111111111111111111111111111111111111111111111",
-							ImageID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-						},
-						{
-							ID:      "2222222222222222222222222222222222222222222222222222222222222222",
-							ImageID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-						},
-						{
-							ID:      "3333333333333333333333333333333333333333333333333333333333333333",
-							ImageID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-						},
-					}, nil),
-				storeMock.EXPECT().Metadata(gomock.Any()).
-					Return(`{"Pod": false, "pod-name": "name", "pod-id": "id" }`, nil),
-				storeMock.EXPECT().Metadata(gomock.Any()).
-					Return(`{"Pod": true, "pod-name": "name", "pod-id": "id" }`, nil),
-				storeMock.EXPECT().Metadata(gomock.Any()).
-					Return("", t.TestError),
-				storeMock.EXPECT().
-					FromContainerDirectory(gomock.Any(), gomock.Any()).
-					Return([]byte{}, nil),
-				storeMock.EXPECT().
-					FromContainerDirectory(gomock.Any(), gomock.Any()).
-					Return([]byte{}, nil),
-				cniPluginMock.EXPECT().GC(gomock.Any(), gomock.Len(0)).
-					Return(nil),
-			)
-			Expect(serverConfig.SetCNIPlugin(cniPluginMock)).To(Succeed())
+		It(
+			"should restore containers and skip CNI garbage collection when storage metadata is unreadable",
+			func() {
+				// Given
+				graphroot := t.MustTempDir("graphroot")
+				gomock.InOrder(
+					cniPluginMock.EXPECT().StatusWithContext(gomock.Any()).Return(nil),
+					libMock.EXPECT().GetData().Times(2).Return(serverConfig),
+					libMock.EXPECT().GetData().Return(serverConfig),
+					libMock.EXPECT().GetStore().Return(storeMock, nil),
+					storeMock.EXPECT().GraphRoot().Return(graphroot),
+					storeMock.EXPECT().Containers().
+						Return([]cstorage.Container{
+							{
+								ID:      "1111111111111111111111111111111111111111111111111111111111111111",
+								ImageID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+							},
+							{
+								ID:      "2222222222222222222222222222222222222222222222222222222222222222",
+								ImageID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+							},
+							{
+								ID:      "3333333333333333333333333333333333333333333333333333333333333333",
+								ImageID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+							},
+						}, nil),
+					storeMock.EXPECT().Metadata(gomock.Any()).
+						Return(`{"Pod": false, "pod-name": "name", "pod-id": "id" }`, nil),
+					storeMock.EXPECT().Metadata(gomock.Any()).
+						Return(`{"Pod": true, "pod-name": "name", "pod-id": "id" }`, nil),
+					storeMock.EXPECT().Metadata(gomock.Any()).
+						Return("", t.TestError),
+					storeMock.EXPECT().
+						FromContainerDirectory(gomock.Any(), gomock.Any()).
+						Return([]byte{}, nil),
+					storeMock.EXPECT().
+						FromContainerDirectory(gomock.Any(), gomock.Any()).
+						Return([]byte{}, nil),
+				)
+				Expect(serverConfig.SetCNIPlugin(cniPluginMock)).To(Succeed())
 
-			// When
-			server, err := server.New(context.Background(), libMock)
+				// When
+				server, err := server.New(context.Background(), libMock)
 
-			// Then
-			Expect(err).ToNot(HaveOccurred())
-			Expect(server).NotTo(BeNil())
-		})
+				// Then
+				Expect(err).ToNot(HaveOccurred())
+				Expect(server).NotTo(BeNil())
+			},
+		)
 
 		It("should delete image volumes of unknown containers on restore", func() {
 			// Given
@@ -140,8 +141,8 @@ var _ = t.Describe("Server", func() {
 			gomock.InOrder(
 				cniPluginMock.EXPECT().StatusWithContext(gomock.Any()).Return(nil),
 				libMock.EXPECT().GetData().Times(2).Return(serverConfig),
-				libMock.EXPECT().GetStore().Return(storeMock, nil),
 				libMock.EXPECT().GetData().Return(serverConfig),
+				libMock.EXPECT().GetStore().Return(storeMock, nil),
 				storeMock.EXPECT().GraphRoot().Return(graphroot),
 				storeMock.EXPECT().Containers().
 					Return([]cstorage.Container{{ID: volumeID}}, nil),
@@ -210,8 +211,8 @@ var _ = t.Describe("Server", func() {
 			// Given
 			gomock.InOrder(
 				libMock.EXPECT().GetData().Times(2).Return(serverConfig),
-				libMock.EXPECT().GetStore().Return(storeMock, nil),
 				libMock.EXPECT().GetData().Return(serverConfig),
+				libMock.EXPECT().GetStore().Return(storeMock, nil),
 			)
 
 			serverConfig.UIDMappings = u

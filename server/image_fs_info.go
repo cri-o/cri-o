@@ -9,6 +9,7 @@ import (
 	"go.podman.io/storage"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 
+	backend "github.com/cri-o/cri-o/internal/storage"
 	crioStorage "github.com/cri-o/cri-o/utils"
 )
 
@@ -58,6 +59,22 @@ func (s *Server) ImageFsInfo(
 	context.Context,
 	*types.ImageFsInfoRequest,
 ) (*types.ImageFsInfoResponse, error) {
+	if rootfs := s.NativeRootfs(); rootfs != nil {
+		images, containers, err := rootfs.ImageFilesystemUsage()
+		if err != nil {
+			return nil, fmt.Errorf("get native image fs info: %w", err)
+		}
+
+		timestamp := time.Now().UnixNano()
+
+		return &types.ImageFsInfoResponse{
+			ImageFilesystems: []*types.FilesystemUsage{toFilesystemUsage(images, timestamp)},
+			ContainerFilesystems: []*types.FilesystemUsage{
+				toFilesystemUsage(containers, timestamp),
+			},
+		}, nil
+	}
+
 	// Get the default ImageServer's store. There is no need to manage filesystem
 	// info for images managed by the runtime.
 	imageServer, err := s.StorageImageServer(nil)
@@ -73,6 +90,15 @@ func (s *Server) ImageFsInfo(
 	}
 
 	return fsUsage, nil
+}
+
+func toFilesystemUsage(usage backend.FilesystemUsage, timestamp int64) *types.FilesystemUsage {
+	return &types.FilesystemUsage{
+		Timestamp:  timestamp,
+		FsId:       &types.FilesystemIdentifier{Mountpoint: usage.Path},
+		UsedBytes:  &types.UInt64Value{Value: usage.Bytes},
+		InodesUsed: &types.UInt64Value{Value: usage.Inodes},
+	}
 }
 
 func getUsage(containerPath string) (*types.FilesystemUsage, error) {

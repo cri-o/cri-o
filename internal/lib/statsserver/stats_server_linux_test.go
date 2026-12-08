@@ -16,6 +16,7 @@ import (
 	"github.com/cri-o/cri-o/internal/lib/stats"
 	"github.com/cri-o/cri-o/internal/memorystore"
 	"github.com/cri-o/cri-o/internal/oci"
+	"github.com/cri-o/cri-o/internal/storage"
 	"github.com/cri-o/cri-o/pkg/config"
 )
 
@@ -89,12 +90,13 @@ type fakeParentServer struct {
 }
 
 func (f *fakeParentServer) Runtime() *oci.Runtime { return f.runtime }
-func (f *fakeParentServer) Store() cstorage.Store {
-	if f.store != nil {
-		return f.store
+func (f *fakeParentServer) WritableLayerUsage(id string) (bytes, inodes uint64, err error) {
+	store := f.store
+	if store == nil {
+		store = &fakeStore{}
 	}
 
-	return &fakeStore{}
+	return storage.LegacyWritableLayerUsage(store, id)
 }
 func (f *fakeParentServer) ListSandboxes() []*sandbox.Sandbox  { return nil }
 func (f *fakeParentServer) GetSandbox(string) *sandbox.Sandbox { return nil }

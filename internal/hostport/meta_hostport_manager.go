@@ -155,6 +155,18 @@ func (mh *metaHostportManager) Add(id, name, podIP string, hostportMappings []*P
 }
 
 func (mh *metaHostportManager) Remove(id string, hostportMappings []*PortMapping) error {
+	return mh.remove(id, hostportMappings, false)
+}
+
+func (mh *metaHostportManager) removeBySandboxID(id string) error {
+	return mh.remove(id, nil, true)
+}
+
+func (mh *metaHostportManager) remove(
+	id string,
+	hostportMappings []*PortMapping,
+	recoverMappings bool,
+) error {
 	var errstrings []string
 	// Remove may not have the IP information, so we try to clean us much as possible
 	// and warn about the possible errors. We also use both managers, if available,
@@ -162,7 +174,7 @@ func (mh *metaHostportManager) Remove(id string, hostportMappings []*PortMapping
 
 	for family, managers := range mh.managers {
 		mappingsForFamily := filterHostportMappings(hostportMappings, family)
-		if len(mappingsForFamily) == 0 {
+		if len(mappingsForFamily) == 0 && !recoverMappings {
 			continue
 		}
 
@@ -174,7 +186,12 @@ func (mh *metaHostportManager) Remove(id string, hostportMappings []*PortMapping
 		}
 
 		if managers.iptables != nil {
-			err := managers.iptables.Remove(id, mappingsForFamily)
+			var err error
+			if ipt, ok := managers.iptables.(*hostportManagerIPTables); recoverMappings && ok {
+				err = ipt.remove(id, mappingsForFamily, true)
+			} else {
+				err = managers.iptables.Remove(id, mappingsForFamily)
+			}
 			// Ignore iptables errors if we're primarily using nftables
 			if err != nil && managers.nftables == nil {
 				errstrings = append(errstrings, err.Error())

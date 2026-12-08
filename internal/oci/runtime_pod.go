@@ -331,6 +331,24 @@ func (r *runtimePod) getConmonrsProcess() (*ContainerMonitorProcess, error) {
 	}, nil
 }
 
+// SharedSandboxMonitor returns the existing pod runtime's monitor identity.
+// It never starts or reconnects a monitor during failed-workload recovery.
+func (r *Runtime) SharedSandboxMonitor(infraID string) *ContainerMonitorProcess {
+	impl, _ := r.lookupRuntimeImpl(infraID)
+
+	pod, ok := impl.(*runtimePod)
+	if !ok {
+		return nil
+	}
+
+	monitor, err := pod.getConmonrsProcess()
+	if err != nil {
+		return nil
+	}
+
+	return monitor
+}
+
 func (r *runtimePod) StartContainer(ctx context.Context, c *Container) error {
 	return r.oci.StartContainer(ctx, c)
 }

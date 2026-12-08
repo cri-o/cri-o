@@ -49,6 +49,9 @@ type Options struct {
 	// SystemContext returns the system context of a namespace, which
 	// selects its signature policy.
 	SystemContext func(namespace string) (*imagetypes.SystemContext, error)
+
+	// Backend keeps profiles in the selected native artifact store when set.
+	Backend Backend
 }
 
 // Auth provides credentials that are only needed for a pull.
@@ -83,6 +86,7 @@ type Store struct {
 	openSource func(context.Context, reference.Named, *imagetypes.SystemContext) (imagetypes.ImageSource, error)
 	pullsMu    sync.Mutex
 	pulls      map[string]*inflightPull
+	metricsMu  sync.Mutex
 
 	// joined runs once a caller joined a pull, for tests.
 	joined func()
@@ -101,7 +105,12 @@ func New(ctx context.Context, opts *Options) *Store {
 		pulls:      map[string]*inflightPull{},
 	}
 
-	s.cache, s.err = openCache(ctx, opts.Dir, opts.MaxSize)
+	if opts.Backend == nil {
+		s.cache, s.err = openCache(ctx, opts.Dir, opts.MaxSize)
+	} else {
+		s.updateNativeProfileMetrics(ctx)
+	}
+
 	if s.err != nil {
 		log.Errorf(ctx, "Security profiles are unavailable: %v", s.err)
 	}
@@ -170,6 +179,10 @@ func (s *Store) Pull(
 
 	if s.err != nil {
 		return false, s.unavailable()
+	}
+
+	if s.opts.Backend != nil {
+		return s.pullWithBackend(ctx, canonical, ref, mediaType, sys, auth, &pulled)
 	}
 
 	policy, err := s.policies.id(sys)
@@ -283,7 +296,17 @@ func (s *Store) sharedPull(
 			if prepareErr != nil {
 				pull.err = prepareErr
 			} else {
-				pull.e, pull.err = s.pull(ctx, ref, requested, mediaType, policy, sys, &pullSys)
+				if s.opts.Backend != nil {
+					pull.e, pull.err = s.fetchWithBackend(
+						ctx,
+						ref.String(),
+						requested,
+						mediaType,
+						&pullSys,
+					)
+				} else {
+					pull.e, pull.err = s.pull(ctx, ref, requested, mediaType, policy, sys, &pullSys)
+				}
 
 				cleanup()
 			}
@@ -376,6 +399,10 @@ func pullKey(
 		key += "\x00" + digest.FromString(
 			config.Username+"\x00"+config.Password+"\x00"+config.IdentityToken,
 		).String()
+	}
+
+	if sys.DockerBearerRegistryToken != "" {
+		key += "\x00bearer=" + digest.FromString(sys.DockerBearerRegistryToken).String()
 	}
 
 	if auth != nil {
@@ -518,6 +545,10 @@ func (s *Store) List() ([]*types.SecurityProfileInfo, error) {
 		return nil, s.unavailable()
 	}
 
+	if s.opts.Backend != nil {
+		return s.opts.Backend.ListNativeSecurityProfiles(context.Background())
+	}
+
 	infos := s.cache.list()
 	profiles := make([]*types.SecurityProfileInfo, 0, len(infos))
 
@@ -546,6 +577,16 @@ func (s *Store) Remove(ctx context.Context, dgst string) error {
 
 	if s.err != nil {
 		return s.unavailable()
+	}
+
+	if s.opts.Backend != nil {
+		if err := s.opts.Backend.RemoveNativeSecurityProfile(ctx, parsed); err != nil {
+			return err
+		}
+
+		s.updateNativeProfileMetrics(ctx)
+
+		return nil
 	}
 
 	removed, err := s.cache.remove(parsed)
@@ -584,6 +625,10 @@ func (s *Store) seccomp(ctx context.Context, ref, namespace string) (*rspec.Linu
 
 	if s.err != nil {
 		return nil, s.unavailable()
+	}
+
+	if s.opts.Backend != nil {
+		return s.seccompWithBackend(ctx, canonical.String(), namespace)
 	}
 
 	e := s.cache.lookup(ctx, canonical.Digest())

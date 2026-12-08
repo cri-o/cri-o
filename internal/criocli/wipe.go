@@ -13,17 +13,20 @@ import (
 	"github.com/cri-o/cri-o/internal/lib"
 	"github.com/cri-o/cri-o/internal/storage"
 	"github.com/cri-o/cri-o/internal/version"
+	libconfig "github.com/cri-o/cri-o/pkg/config"
 )
 
 var WipeCommand = &cli.Command{
 	Name:   "wipe",
-	Usage:  "wipe CRI-O's container and image storage",
+	Usage:  "Wipe CRI-O storage while CRI-O is stopped. Native storage requires --force.",
 	Action: crioWipe,
 	Flags: []cli.Flag{
 		&cli.BoolFlag{
 			Name:    "force",
 			Aliases: []string{"f"},
-			Usage:   "force wipe by skipping the version check",
+			Usage: `Wipe legacy storage regardless of version. With CRI-O stopped, clear the
+native store, including sandbox records awaiting network cleanup. Running
+containers and monitors prevent the wipe.`,
 		},
 	},
 }
@@ -32,6 +35,15 @@ func crioWipe(c *cli.Context) error {
 	config, err := GetConfigFromContext(c)
 	if err != nil {
 		return err
+	}
+
+	backend, err := config.ResolveImageBackend()
+	if err != nil {
+		return err
+	}
+
+	if backend == libconfig.ImageBackendNative {
+		return nativeWipe(c, &config.NativeStore)
 	}
 
 	store, err := config.GetStore()

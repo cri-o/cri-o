@@ -90,6 +90,10 @@ func (s *Server) configureSandboxIDMappings(
 	mode string,
 	sc *types.LinuxSandboxSecurityContext,
 ) (*storage.IDMappingOptions, error) {
+	if s.NativeRootfs() != nil && (mode != "" || s.defaultIDMappings != nil) {
+		return nil, errors.New("native storage requires kubelet-supplied user namespace mappings")
+	}
+
 	if sc.GetNamespaceOptions().GetUsernsOptions() != nil {
 		switch sc.GetNamespaceOptions().GetUsernsOptions().GetMode() {
 		case types.NamespaceMode_NODE:
@@ -103,6 +107,12 @@ func (s *Server) configureSandboxIDMappings(
 			sc.GetNamespaceOptions().UsernsOptions = nil
 
 		case types.NamespaceMode_POD:
+			if rootfs := s.NativeRootfs(); rootfs != nil && !rootfs.SupportsIDMappedRootfs() {
+				return nil, errors.New(
+					"the native storage filesystems do not support idmapped overlay mounts",
+				)
+			}
+
 			return &storage.IDMappingOptions{
 				UIDMap: convertToStorageIDMap(
 					sc.GetNamespaceOptions().GetUsernsOptions().GetUids(),
@@ -623,7 +633,17 @@ func (s *Server) runPodSandbox(
 		return nil, fmt.Errorf("getting runtime service for sandbox %q: %w", sboxName, err)
 	}
 
-	podContainer, err := runtimeSvc.CreatePodSandbox(s.config.SystemContext,
+	systemContext := s.config.SystemContext
+	if s.NativeRootfs() != nil {
+		namespaceContext, err := s.contextForNamespace(namespace)
+		if err != nil {
+			return nil, err
+		}
+
+		systemContext = &namespaceContext
+	}
+
+	podContainer, err := runtimeSvc.CreatePodSandbox(systemContext,
 		sboxName, sboxID,
 		pauseImage,
 		s.config.PauseImageAuthFile,
@@ -1453,7 +1473,7 @@ func (s *Server) setupSandboxSeccomp(
 			nil,
 			g,
 			securityContext.GetSeccomp(),
-			s.Store().GraphRoot(),
+			s.StorageRoot(),
 			s.securityProfiles.For(namespace, namespace+"/"+kubeName),
 		)
 		if err != nil {

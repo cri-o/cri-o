@@ -153,8 +153,8 @@ func beforeEach() {
 	config.CleanShutdownFile = t.MustTempFile("clean.shutdown")
 
 	gomock.InOrder(
-		libMock.EXPECT().GetStore().Return(storeMock, nil),
 		libMock.EXPECT().GetData().Return(config),
+		libMock.EXPECT().GetStore().Return(storeMock, nil),
 	)
 
 	// Setup the sut
