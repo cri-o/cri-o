@@ -61,12 +61,11 @@ var _ = Describe("Container stop watchers", func() {
 var _ = Describe("Container setFinishedIfUnset", func() {
 	It("should keep a finish time that is already known", func() {
 		known := time.Now().Add(-time.Hour)
-		c := &Container{state: &ContainerState{}}
-		c.state.Finished = known
+		c := &Container{state: &ContainerState{Finished: known}}
 
 		c.setFinishedIfUnset()
 
-		Expect(c.state.Finished).To(Equal(known))
+		Expect(c.State().Finished).To(Equal(known))
 	})
 
 	It("should record the finish time when none is known", func() {
@@ -74,6 +73,6 @@ var _ = Describe("Container setFinishedIfUnset", func() {
 
 		c.setFinishedIfUnset()
 
-		Expect(c.state.Finished).NotTo(BeZero())
+		Expect(c.State().Finished).NotTo(BeZero())
 	})
 })

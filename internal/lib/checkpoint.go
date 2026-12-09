@@ -50,8 +50,7 @@ func (c *ContainerServer) ContainerCheckpoint(
 		return "", fmt.Errorf("not able to read config for container %q: %w", ctr.ID(), err)
 	}
 
-	cStatus := ctr.State()
-	if cStatus.Status != oci.ContainerStateRunning {
+	if ctr.StateWithOpLock().Status != oci.ContainerStateRunning {
 		return "", fmt.Errorf("container %s is not running", ctr.ID())
 	}
 
@@ -78,7 +77,7 @@ func (c *ContainerServer) ContainerCheckpoint(
 			log.Errorf(ctx, "Failed to update container status: %q: %v", ctr.ID(), err)
 		}
 
-		if ctr.State().Status == oci.ContainerStatePaused {
+		if ctr.StateWithOpLock().Status == oci.ContainerStatePaused {
 			err := c.runtime.UnpauseContainer(ctx, ctr)
 			if err != nil {
 				log.Errorf(ctx, "Failed to unpause container: %q: %v", ctr.ID(), err)

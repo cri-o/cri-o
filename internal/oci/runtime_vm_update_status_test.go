@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/containerd/ttrpc"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/opencontainers/runtime-spec/specs-go"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -39,6 +41,7 @@ type fakeTaskService struct {
 	stateErr       error
 	stateCtx       context.Context
 	stateBlock     bool
+	stateCalls     atomic.Int32
 	startErr       error
 	waitResp       *task.WaitResponse
 	waitErr        error
@@ -66,6 +69,7 @@ func (f *fakeTaskService) State(
 	ctx context.Context, _ *task.StateRequest,
 ) (*task.StateResponse, error) {
 	f.stateCtx = ctx
+	f.stateCalls.Add(1)
 
 	if f.stateBlock {
 		<-ctx.Done()
@@ -155,8 +159,7 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 	It("should mark container stopped when shim address is missing", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateCreated
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateCreated}})
 
 		r := oci.NewRuntimeVM()
 		err := r.UpdateContainerStatus(context.Background(), c)
@@ -170,8 +173,7 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 	It("should keep stopped status when shim address is missing and already stopped", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateStopped
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateStopped}})
 
 		r := oci.NewRuntimeVM()
 		err := r.UpdateContainerStatus(context.Background(), c)
@@ -187,8 +189,7 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 		)).To(Succeed())
 
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateRunning
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateRunning}})
 
 		r := oci.NewRuntimeVM()
 		err := r.UpdateContainerStatus(context.Background(), c)
@@ -211,10 +212,11 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 			originalExitCode := int32(137)
 
 			c := newTestContainerWithBundle(bundleDir)
-			c.SetState(&oci.ContainerState{})
-			c.State().Status = oci.ContainerStateStopped
-			c.State().Finished = originalFinished
-			c.State().ExitCode = &originalExitCode
+			c.SetState(&oci.ContainerState{
+				State:    specs.State{Status: oci.ContainerStateStopped},
+				Finished: originalFinished,
+				ExitCode: &originalExitCode,
+			})
 
 			r := oci.NewRuntimeVM()
 			err := r.UpdateContainerStatus(context.Background(), c)
@@ -233,9 +235,10 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 		)).To(Succeed())
 
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateStopped
-		c.State().Finished = time.Now()
+		c.SetState(&oci.ContainerState{
+			State:    specs.State{Status: oci.ContainerStateStopped},
+			Finished: time.Now(),
+		})
 
 		r := oci.NewRuntimeVM()
 		Expect(r.UpdateContainerStatus(context.Background(), c)).To(Succeed())
@@ -245,7 +248,7 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 
 	It("should not cache the exit state of a running task", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateCreated,
+			State: specs.State{Status: oci.ContainerStateCreated},
 		})
 
 		svc := &fakeTaskService{stateResp: &task.StateResponse{
@@ -275,9 +278,9 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 		// epoch by older versions, which IsZero does not recognize. A container
 		// dying with that timestamp must not report finished_at = 0.
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateRunning,
+			State:    specs.State{Status: oci.ContainerStateRunning},
+			Finished: time.Unix(0, 0),
 		})
-		c.State().Finished = time.Unix(0, 0)
 
 		r := runtimeWithTaskService(
 			&crioconfig.RuntimeHandler{}, c.ID(),
@@ -292,12 +295,11 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 	})
 
 	It("should keep the exit code reported by the wait when the shim is unreachable", func() {
-		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateRunning,
-		})
-
 		waitExitCode := int32(42)
-		c.State().ExitCode = &waitExitCode
+		c := newTestContainerWithState(&oci.ContainerState{
+			State:    specs.State{Status: oci.ContainerStateRunning},
+			ExitCode: &waitExitCode,
+		})
 
 		r := runtimeWithTaskService(
 			&crioconfig.RuntimeHandler{}, c.ID(),
@@ -312,7 +314,7 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 
 	It("should keep the exit code of a stopped task after the shim disconnects", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateRunning,
+			State: specs.State{Status: oci.ContainerStateRunning},
 		})
 
 		svc := &fakeTaskService{stateResp: &task.StateResponse{
@@ -341,8 +343,7 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 		Expect(os.Mkdir(addressPath, 0o755)).To(Succeed())
 
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateRunning
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateRunning}})
 
 		r := oci.NewRuntimeVM()
 		err := r.UpdateContainerStatus(context.Background(), c)
@@ -352,7 +353,7 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 
 	It("should bound the status refresh by the request context", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateRunning,
+			State: specs.State{Status: oci.ContainerStateRunning},
 		})
 
 		r := runtimeWithTaskService(
@@ -373,7 +374,7 @@ var _ = t.Describe("RuntimeVM updateContainerStatus", func() {
 	It("should not reconnect to the shim after a deletion closed the client", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{Status: oci.ContainerStateRunning})
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateRunning}})
 
 		// A refresh without the deletion guard would read this address, fail to
 		// connect, and mark the container stopped.
@@ -393,8 +394,7 @@ var _ = t.Describe("RuntimeVM StopContainer after restore", func() {
 	It("should short-circuit when container was marked stopped during restore", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateRunning
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateRunning}})
 
 		r := oci.NewRuntimeVM()
 		Expect(r.UpdateContainerStatus(context.Background(), c)).To(Succeed())
@@ -407,9 +407,10 @@ var _ = t.Describe("RuntimeVM StopContainer after restore", func() {
 	It("should not panic when task is nil and container is stopped", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateStopped
-		c.State().Finished = time.Now()
+		c.SetState(&oci.ContainerState{
+			State:    specs.State{Status: oci.ContainerStateStopped},
+			Finished: time.Now(),
+		})
 
 		r := oci.NewRuntimeVM()
 		Expect(r.HasTask()).To(BeFalse())
@@ -421,8 +422,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer after restore", func() {
 	It("should succeed when container is stopped and has no shim info", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateRunning
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateRunning}})
 
 		r := oci.NewRuntimeVM()
 		Expect(r.UpdateContainerStatus(context.Background(), c)).To(Succeed())
@@ -467,8 +467,7 @@ var _ = t.Describe("RuntimeVM IsContainerAlive", func() {
 	It("should report a stopped container as not alive without asking the shim", func() {
 		r := oci.NewRuntimeVM()
 		c := newTestContainerWithBundle(GinkgoT().TempDir())
-		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateStopped
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateStopped}})
 
 		Expect(r.HasTask()).To(BeFalse())
 
@@ -576,8 +575,7 @@ var _ = t.Describe("RuntimeVM exec eligibility", func() {
 	It("should reject a stopped container without a shim as not running", func() {
 		r := oci.NewRuntimeVM()
 		c := newTestContainerWithBundle(GinkgoT().TempDir())
-		c.SetState(&oci.ContainerState{})
-		c.State().Status = oci.ContainerStateStopped
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateStopped}})
 
 		Expect(r.HasTask()).To(BeFalse())
 
@@ -609,15 +607,18 @@ var _ = t.Describe("RuntimeVM exec eligibility", func() {
 })
 
 var _ = t.Describe("RuntimeVM StartContainer exit", func() {
-	It("should record the exit of the waited container before refreshing its status", func() {
+	DescribeTable("records the exit and refreshes if notification fails", func(writeMarker bool) {
 		exitedAt := time.Now().Add(-time.Minute)
 
-		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateRunning,
+		c := newTestContainerWithBundle(GinkgoT().TempDir())
+		c.SetState(&oci.ContainerState{
+			State: specs.State{Status: oci.ContainerStateRunning},
 		})
+		Expect(os.WriteFile(filepath.Join(c.BundlePath(), "oom"), nil, 0o644)).To(Succeed())
+
 		svc := &fakeTaskService{
 			waitResp: &task.WaitResponse{
-				ExitStatus: 42,
+				ExitStatus: 137,
 				ExitedAt:   timestamppb.New(exitedAt),
 			},
 			// The status refresh after the exit fails, for example because a
@@ -625,18 +626,40 @@ var _ = t.Describe("RuntimeVM StartContainer exit", func() {
 			stateErr: errors.New("state refresh unavailable"),
 		}
 		r := runtimeWithTaskService(&crioconfig.RuntimeHandler{}, c.ID(), svc)
-		r.SetExitsPath(GinkgoT().TempDir())
+
+		exitsPath := GinkgoT().TempDir()
+		if !writeMarker {
+			exitsPath = filepath.Join(exitsPath, "missing")
+		}
+
+		r.SetExitsPath(exitsPath)
 
 		Expect(r.StartContainer(context.Background(), c)).To(Succeed())
 
 		// The wait already confirmed the exit, so a failed refresh must not
 		// leave CRI reporting the container as running.
-		Eventually(func() string {
-			return string(c.State().Status)
-		}).Should(Equal(string(oci.ContainerStateStopped)))
+		var exit *oci.ContainerState
 
-		Expect(c.State().ExitCode).ToNot(BeNil())
-		Expect(*c.State().ExitCode).To(Equal(int32(42)))
-		Expect(c.State().Finished.Equal(exitedAt)).To(BeTrue())
-	})
+		Eventually(func() specs.ContainerState {
+			exit = c.State()
+
+			return exit.Status
+		}).Should(BeEquivalentTo(oci.ContainerStateStopped))
+
+		Expect(exit.ExitCode).To(HaveValue(Equal(int32(137))))
+		Expect(exit.Finished.Equal(exitedAt)).To(BeTrue())
+		Expect(exit.OOMKilled).To(BeTrue())
+
+		if writeMarker {
+			Eventually(func() ([]byte, error) {
+				return os.ReadFile(filepath.Join(exitsPath, c.ID()))
+			}).Should(Equal([]byte("Exited")))
+			Consistently(svc.stateCalls.Load).Should(BeZero())
+		} else {
+			Eventually(svc.stateCalls.Load).Should(Equal(int32(1)))
+		}
+	},
+		Entry("exit marker written", true),
+		Entry("exit marker write fails", false),
+	)
 })

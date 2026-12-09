@@ -14,6 +14,7 @@ import (
 	"github.com/containerd/ttrpc"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/opencontainers/runtime-spec/specs-go"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -134,7 +135,7 @@ func workloadWithSandboxBundles(sandboxID string) (ctr *oci.Container, sandboxBu
 	Expect(os.MkdirAll(sandboxBundle, 0o755)).To(Succeed())
 
 	ctr = newTestContainerWithBundle(workloadBundle)
-	ctr.SetState(&oci.ContainerState{Status: oci.ContainerStateStopped})
+	ctr.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateStopped}})
 	ctr.SetSandbox(sandboxID)
 
 	return ctr, sandboxBundle
@@ -156,7 +157,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		// Without a pid file there is no evidence that the shim died, so the
 		// removal must not risk blocking on a live shim.
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status:   oci.ContainerStateStopped,
+			State:    specs.State{Status: oci.ContainerStateStopped},
 			Finished: time.Now(),
 		})
 		c.SetSandbox(c.ID())
@@ -173,7 +174,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		// the evidence that the shim died, so the removal has to release what it
 		// left behind.
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status:   oci.ContainerStateStopped,
+			State:    specs.State{Status: oci.ContainerStateStopped},
 			Finished: time.Now(),
 		})
 		c.SetSandbox(c.ID())
@@ -188,7 +189,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 	It("should finish the shim delete before returning", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{Status: oci.ContainerStateRunning})
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateRunning}})
 		c.SetSandbox(c.ID())
 		writeShimPID(bundleDir, exitedProcessPID())
 
@@ -214,7 +215,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		// when the sandbox the shim served is already stopped. The shim cleaned up
 		// after itself, so its delete command would fail and must not run.
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateRunning,
+			State: specs.State{Status: oci.ContainerStateRunning},
 		})
 
 		dir := GinkgoT().TempDir()
@@ -231,7 +232,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 
 	It("should clean up when the shim was observed dead", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateRunning,
+			State: specs.State{Status: oci.ContainerStateRunning},
 		})
 		c.SetSandbox(c.ID())
 		writeShimPID(c.BundlePath(), exitedProcessPID())
@@ -251,7 +252,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 
 	It("should return the shutdown error and skip cleanup for other errors", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateRunning,
+			State: specs.State{Status: oci.ContainerStateRunning},
 		})
 
 		dir := GinkgoT().TempDir()
@@ -268,7 +269,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 
 	It("should not mark the container as deleting when the deletion fails", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateRunning,
+			State: specs.State{Status: oci.ContainerStateRunning},
 		})
 
 		dir := GinkgoT().TempDir()
@@ -291,7 +292,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 
 	It("should retry a failed shim delete on the next attempt", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status:   oci.ContainerStateStopped,
+			State:    specs.State{Status: oci.ContainerStateStopped},
 			Finished: time.Now(),
 		})
 		c.SetSandbox(c.ID())
@@ -319,7 +320,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 
 	It("should remove the container even when the shim delete fails", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateRunning,
+			State: specs.State{Status: oci.ContainerStateRunning},
 		})
 		c.SetSandbox(c.ID())
 		writeShimPID(c.BundlePath(), exitedProcessPID())
@@ -346,7 +347,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
 		c.SetState(&oci.ContainerState{
-			Status:   oci.ContainerStateStopped,
+			State:    specs.State{Status: oci.ContainerStateStopped},
 			Finished: time.Now(),
 		})
 		Expect(os.RemoveAll(bundleDir)).To(Succeed())
@@ -367,7 +368,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		// could not start and the removal would fail on every retry.
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{Status: oci.ContainerStateRunning})
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateRunning}})
 
 		dir := GinkgoT().TempDir()
 		argsFile := filepath.Join(dir, "args")
@@ -387,7 +388,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 
 	It("should bound the shim delete by the request context", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateRunning,
+			State: specs.State{Status: oci.ContainerStateRunning},
 		})
 
 		r := runtimeWithTaskService(
@@ -407,7 +408,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 
 	It("should shut the shim down when a forced cleanup cannot delete the task", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateRunning,
+			State: specs.State{Status: oci.ContainerStateRunning},
 		})
 
 		svc := &fakeTaskService{deleteErr: context.DeadlineExceeded}
@@ -423,7 +424,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 
 	It("should treat a missing task as already removed", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateRunning,
+			State: specs.State{Status: oci.ContainerStateRunning},
 		})
 
 		svc := &fakeTaskService{
@@ -439,7 +440,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 
 	It("should bound the shim shutdown by the request context", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status: oci.ContainerStateRunning,
+			State: specs.State{Status: oci.ContainerStateRunning},
 		})
 
 		r := runtimeWithTaskService(
@@ -457,7 +458,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 
 	It("should share one shim delete for overlapping callers and retry after a failure", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status:   oci.ContainerStateStopped,
+			State:    specs.State{Status: oci.ContainerStateStopped},
 			Finished: time.Now(),
 		})
 		c.SetSandbox(c.ID())
@@ -510,7 +511,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		// bundle the live shim holds, so the shim has to clean up after itself.
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{Status: oci.ContainerStateStopped})
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateStopped}})
 		c.SetSandbox(c.ID())
 		shim := startFakeShim(c.ID())
 		writeShimPID(bundleDir, shim.Process.Pid)
@@ -556,7 +557,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		// A reused pid passes the existence check but is not the shim.
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{Status: oci.ContainerStateStopped})
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateStopped}})
 		c.SetSandbox(c.ID())
 		writeShimPID(bundleDir, os.Getpid())
 
@@ -569,7 +570,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 	It("should run the shim delete when the recorded shim is gone", func() {
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{Status: oci.ContainerStateStopped})
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateStopped}})
 		c.SetSandbox(c.ID())
 		writeShimPID(bundleDir, exitedProcessPID())
 
@@ -584,7 +585,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 		// The cleanup is skipped so the removal cannot block on a live shim.
 		bundleDir := GinkgoT().TempDir()
 		c := newTestContainerWithBundle(bundleDir)
-		c.SetState(&oci.ContainerState{Status: oci.ContainerStateStopped})
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateStopped}})
 		c.SetSandbox(c.ID())
 		Expect(os.WriteFile(
 			filepath.Join(bundleDir, "shim.pid"), []byte("not-a-pid"), 0o644,
@@ -598,7 +599,7 @@ var _ = t.Describe("RuntimeVM DeleteContainer shim cleanup", func() {
 
 	It("should not run the shim delete when the runtime state is gone", func() {
 		c := newTestContainerWithState(&oci.ContainerState{
-			Status:   oci.ContainerStateStopped,
+			State:    specs.State{Status: oci.ContainerStateStopped},
 			Finished: time.Now(),
 		})
 

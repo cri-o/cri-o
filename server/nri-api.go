@@ -496,7 +496,8 @@ func (a *nriAPI) UpdateContainer(ctx context.Context, u *api.ContainerUpdate) er
 		return nil
 	}
 
-	if s := ctr.State().Status; s != oci.ContainerStateRunning && s != oci.ContainerStateCreated {
+	if s := ctr.StateWithOpLock().Status; s != oci.ContainerStateRunning &&
+		s != oci.ContainerStateCreated {
 		return nil
 	}
 
