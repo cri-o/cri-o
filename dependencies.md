@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Wed, 09 Dec 2026 19:31:36 UTC for commit [2821621][0]._
+_Generated on Wed, 09 Dec 2026 21:10:53 UTC for commit [3c7b5f6][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/2821621d477de0f7a0e9f05370ea066ac7a0fd10
+[0]: https://github.com/cri-o/cri-o/commit/3c7b5f61289bb9e22b4df2fc07914909b0125bcc
 
 ## Outdated Dependencies
 
@@ -195,19 +195,19 @@ _Generated on Wed, 09 Dec 2026 19:31:36 UTC for commit [2821621][0]._
 | github.com/asaskevich/govalidator                                           | v0.0.0-20230301143203-a9d515a09cc2    |                                    | false  | true             |
 | github.com/avast/retry-go/v4                                                | v4.7.0                                |                                    | false  | true             |
 | github.com/aws/aws-sdk-go-v2                                                | v1.41.7                               | v1.49.1                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/config                                         | v1.32.17                              | v1.33.28                           | false  | true             |
-| github.com/aws/aws-sdk-go-v2/credentials                                    | v1.19.16                              | v1.21.9                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/config                                         | v1.32.17                              | v1.33.29                           | false  | true             |
+| github.com/aws/aws-sdk-go-v2/credentials                                    | v1.19.16                              | v1.21.10                           | false  | true             |
 | github.com/aws/aws-sdk-go-v2/feature/ec2/imds                               | v1.18.23                              | v1.20.13                           | false  | true             |
 | github.com/aws/aws-sdk-go-v2/internal/configsources                         | v1.4.23                               | v1.5.16                            | false  | true             |
 | github.com/aws/aws-sdk-go-v2/internal/endpoints/v2                          | v2.7.23                               | v2.8.16                            | false  | true             |
 | github.com/aws/aws-sdk-go-v2/internal/v4a                                   | v1.4.24                               | v1.5.16                            | false  | true             |
 | github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding               | v1.13.9                               | v1.13.28                           | false  | true             |
 | github.com/aws/aws-sdk-go-v2/service/internal/presigned-url                 | v1.13.23                              | v1.14.16                           | false  | true             |
-| github.com/aws/aws-sdk-go-v2/service/kms                                    | v1.51.1                               | v1.63.4                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/service/signin                                 | v1.0.11                               | v1.14.4                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/service/sso                                    | v1.30.17                              | v1.39.9                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/service/ssooidc                                | v1.35.21                              | v1.44.9                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/service/sts                                    | v1.42.1                               | v1.55.1                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/service/kms                                    | v1.51.1                               | v1.64.0                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/service/signin                                 | v1.0.11                               | v1.15.0                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/service/sso                                    | v1.30.17                              | v1.40.0                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/service/ssooidc                                | v1.35.21                              | v1.45.0                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/service/sts                                    | v1.42.1                               | v1.56.0                            | false  | true             |
 | github.com/aws/smithy-go                                                    | v1.25.1                               | v1.29.0                            | false  | true             |
 | github.com/beorn7/perks                                                     | v1.0.1                                |                                    | false  | true             |
 | github.com/blang/semver                                                     | v3.5.1+incompatible                   |                                    | false  | true             |
@@ -595,7 +595,7 @@ _Generated on Wed, 09 Dec 2026 19:31:36 UTC for commit [2821621][0]._
 | go.opentelemetry.io/otel/sdk                                                | v1.48.0                               |                                    | true   | true             |
 | go.opentelemetry.io/otel/sdk/metric                                         | v1.48.0                               |                                    | false  | true             |
 | go.opentelemetry.io/otel/trace                                              | v1.48.0                               |                                    | true   | true             |
-| go.opentelemetry.io/proto/otlp                                              | v1.11.0                               | v1.11.1                            | false  | true             |
+| go.opentelemetry.io/proto/otlp                                              | v1.11.0                               | v1.12.0                            | false  | true             |
 | go.podman.io/common                                                         | v0.68.1                               | v0.70.0                            | true   | true             |
 | go.podman.io/image/v5                                                       | v5.40.0                               | v5.42.1                            | true   | true             |
 | go.podman.io/storage                                                        | v1.63.0                               | v1.65.1                            | true   | true             |
