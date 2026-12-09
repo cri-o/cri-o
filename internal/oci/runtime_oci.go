@@ -322,7 +322,7 @@ func (r *runtimeOCI) CreateContainer(
 		defer close(ch)
 
 		var si *syncInfo
-		if err = json.NewDecoder(parentPipe).Decode(&si); err != nil {
+		if err := json.NewDecoder(parentPipe).Decode(&si); err != nil {
 			ch <- syncStruct{err: err}
 
 			return
@@ -365,13 +365,12 @@ func (r *runtimeOCI) CreateContainer(
 		return errors.New("create container timeout")
 	}
 
-	// Now we know the container has started, save the pid to verify against future calls.
-	if err := c.state.SetInitPid(pid); err != nil {
+	monitor, err := r.getConmonProcess(c)
+	if err != nil {
 		return err
 	}
 
-	c.state.ContainerMonitorProcess, err = r.getConmonProcess(c)
-	if err != nil {
+	if err := c.setInitProcess(pid, monitor); err != nil {
 		return err
 	}
 
@@ -414,7 +413,9 @@ func (r *runtimeOCI) StartContainer(ctx context.Context, c *Container) error {
 		return err
 	}
 
-	c.state.Started = time.Now()
+	c.updateState(func(state *ContainerState) {
+		state.Started = time.Now()
+	})
 
 	return nil
 }
@@ -1009,8 +1010,7 @@ func (r *runtimeOCI) StopContainer(
 	defer span.End()
 
 	if c.Spoofed() {
-		c.state.Status = ContainerStateStopped
-		c.state.Finished = time.Now()
+		c.markStopped()
 
 		return nil
 	}
@@ -1071,7 +1071,7 @@ func (r *runtimeOCI) StopLoopForContainer(
 		c.SetAsDoneStopping()
 	}()
 
-	if c.state.Status == ContainerStatePaused {
+	if c.Status() == ContainerStatePaused {
 		if _, err := r.runtimeCmd("resume", c.ID()); err != nil {
 			log.Errorf(ctx, "Failed to unpause container %s: %v", c.Name(), err)
 		}
@@ -1121,12 +1121,14 @@ func (r *runtimeOCI) StopLoopForContainer(
 	// take a new one).
 	targetTime := time.Now().AddDate(+1, 0, 0) // A year from this one.
 
+	initPid := c.State().InitPid
+
 	blockedTimer := time.AfterFunc(stopProcessBlockedInterval, func() {
 		if state, err := c.ProcessState(); err == nil && state == "D" {
 			log.Errorf(
 				ctx,
 				"Detected process (%d) blocked in uninterruptible sleep for more than %d seconds for container %s",
-				c.state.InitPid,
+				initPid,
 				int(time.Since(startTime)/time.Second),
 				c.ID(),
 			)
@@ -1134,7 +1136,7 @@ func (r *runtimeOCI) StopLoopForContainer(
 			log.Warnf(
 				ctx,
 				"Detected process (%d) in state %s blocked for more than %d seconds for container %s. One of the child processes might be in uninterruptible sleep.",
-				c.state.InitPid,
+				initPid,
 				state,
 				int(time.Since(startTime)/time.Second),
 				c.ID(),
@@ -1213,7 +1215,7 @@ func (r *runtimeOCI) DeleteContainer(ctx context.Context, c *Container) error {
 		return nil
 	}
 
-	if c.state.OOMKilled {
+	if c.State().OOMKilled {
 		// Collect metric by container name
 		metrics.Instance().MetricContainersOOMCountTotalDelete(c.Name())
 	}
@@ -1226,7 +1228,7 @@ func (r *runtimeOCI) DeleteContainer(ctx context.Context, c *Container) error {
 	return err
 }
 
-func updateContainerStatusFromExitFile(c *Container) error {
+func readContainerExitFile(c *Container, state *ContainerState) error {
 	exitFilePath := c.exitFilePath()
 
 	fi, err := os.Stat(exitFilePath)
@@ -1234,7 +1236,7 @@ func updateContainerStatusFromExitFile(c *Container) error {
 		return fmt.Errorf("failed to find container exit file for %s: %w", c.ID(), err)
 	}
 
-	c.state.Finished, err = getFinishedTime(fi)
+	state.Finished, err = getFinishedTime(fi)
 	if err != nil {
 		return fmt.Errorf("failed to get finished time: %w", err)
 	}
@@ -1249,7 +1251,7 @@ func updateContainerStatusFromExitFile(c *Container) error {
 		return fmt.Errorf("status code conversion failed: %w", err)
 	}
 
-	c.state.ExitCode = new(int32(statusCode))
+	state.ExitCode = new(int32(statusCode))
 
 	return nil
 }
@@ -1266,13 +1268,13 @@ func (r *runtimeOCI) UpdateContainerStatus(ctx context.Context, c *Container) er
 		return nil
 	}
 
-	if c.state.ExitCode != nil && !c.state.Finished.IsZero() {
-		log.Debugf(ctx, "Skipping status update for: %+v", c.state)
+	if state := c.State(); state.ExitCode != nil && !state.Finished.IsZero() {
+		log.Debugf(ctx, "Skipping status update for: %+v", state)
 
 		return nil
 	}
 
-	stateCmd := func() (*ContainerState, bool, error) {
+	stateCmd := func() (*rspec.State, bool, error) {
 		out, err := r.runtimeCmd("state", c.ID())
 		if err != nil {
 			log.Errorf(ctx, "Failed to update container state for %s: %v", c.ID(), err)
@@ -1282,12 +1284,12 @@ func (r *runtimeOCI) UpdateContainerStatus(ctx context.Context, c *Container) er
 			// went away we do not error out stopping kubernetes to recover.
 			// We always populate the fields below so kube can restart/reschedule
 			// containers failing.
-			c.state.Status = ContainerStateStopped
-
 			// The exit file may not exist yet if conmon hasn't written it.
 			// Wait for it to appear before defaulting to exit code 255.
 			// This prevents a race where fast-exiting containers
 			// get a spurious exit code 255.
+			var exit ContainerState
+
 			waitErr := waitForExitFile(c)
 			if waitErr != nil {
 				log.Errorf(
@@ -1296,18 +1298,26 @@ func (r *runtimeOCI) UpdateContainerStatus(ctx context.Context, c *Container) er
 					c.ID(),
 					waitErr,
 				)
-				c.state.Finished = time.Now()
-				c.state.ExitCode = new(int32(255))
-			} else if err := updateContainerStatusFromExitFile(c); err != nil {
+			} else if err := readContainerExitFile(c, &exit); err != nil {
 				log.Errorf(ctx, "Failed to read exit file for %s after wait: %v", c.ID(), err)
-				c.state.Finished = time.Now()
-				c.state.ExitCode = new(int32(255))
 			}
+
+			if exit.ExitCode == nil {
+				exit.Finished = time.Now()
+				exit.ExitCode = new(int32(255))
+			}
+
+			c.updateState(func(state *ContainerState) {
+				state.Status = ContainerStateStopped
+				state.Finished = exit.Finished
+				state.ExitCode = exit.ExitCode
+			})
 
 			return nil, true, nil
 		}
 
-		state := *c.state
+		// Decode only runtime fields so a refresh cannot overwrite CRI-O's exit reason.
+		state := c.State().State
 		if err := json.NewDecoder(strings.NewReader(out)).Decode(&state); err != nil {
 			return &state, false, fmt.Errorf(
 				"failed to decode container status for %s: %w",
@@ -1329,7 +1339,9 @@ func (r *runtimeOCI) UpdateContainerStatus(ctx context.Context, c *Container) er
 	}
 
 	if state.Status != ContainerStateStopped {
-		*c.state = *state
+		c.updateState(func(current *ContainerState) {
+			current.State = *state
+		})
 		c.SetMonitorProcess(ctx)
 
 		return nil
@@ -1349,20 +1361,41 @@ func (r *runtimeOCI) UpdateContainerStatus(ctx context.Context, c *Container) er
 		return errors.New("state command returned nil")
 	}
 
-	*c.state = *state
+	var (
+		exit    ContainerState
+		exitErr error
+	)
+
 	if err != nil {
 		log.Warnf(ctx, "Failed to find container exit file for %v: %v", c.ID(), err)
 	} else {
-		if err := updateContainerStatusFromExitFile(c); err != nil {
-			return err
+		exitErr = readContainerExitFile(c, &exit)
+	}
+
+	c.updateState(func(current *ContainerState) {
+		current.State = *state
+		if !exit.Finished.IsZero() {
+			current.Finished = exit.Finished
 		}
 
-		log.Debugf(ctx, "Found exit code for %s: %d", c.ID(), *c.state.ExitCode)
+		if exit.ExitCode != nil {
+			current.ExitCode = exit.ExitCode
+		}
+	})
+
+	if exitErr != nil {
+		return exitErr
+	}
+
+	if exit.ExitCode != nil {
+		log.Debugf(ctx, "Found exit code for %s: %d", c.ID(), *exit.ExitCode)
 	}
 
 	oomFilePath := filepath.Join(c.bundlePath, "oom")
 	if _, err = os.Stat(oomFilePath); err == nil {
-		c.state.OOMKilled = true
+		c.updateState(func(state *ContainerState) {
+			state.OOMKilled = true
+		})
 
 		// Collect total metric
 		metrics.Instance().MetricContainersOOMTotalInc()
@@ -1870,13 +1903,14 @@ func (r *runtimeOCI) CheckpointContainer(
 		return fmt.Errorf("running %q %q failed: %w", runtimePath, args, err)
 	}
 
-	c.SetCheckpointedAt(time.Now())
-
-	if !leaveRunning {
-		c.state.Status = ContainerStateStopped
-		c.state.ExitCode = new(int32(0))
-		c.state.Finished = c.CheckpointedAt()
-	}
+	c.updateState(func(state *ContainerState) {
+		state.CheckpointedAt = time.Now()
+		if !leaveRunning {
+			state.Status = ContainerStateStopped
+			state.ExitCode = new(int32(0))
+			state.Finished = state.CheckpointedAt
+		}
+	})
 
 	return nil
 }
@@ -1916,8 +1950,10 @@ func (r *runtimeOCI) RestoreContainer(
 		return fmt.Errorf("error removing container %s winsz file: %w", c.ID(), err)
 	}
 
-	c.state.InitPid = 0
-	c.state.InitStartTime = ""
+	c.updateState(func(state *ContainerState) {
+		state.InitPid = 0
+		state.InitStartTime = ""
+	})
 
 	// It is possible to tell runc to place the CRIU log files
 	// at a custom location '--work-path'. But for restoring a
@@ -1937,20 +1973,17 @@ func (r *runtimeOCI) RestoreContainer(
 		return err
 	}
 
-	// Once the container is restored, update the metadata
-	// 1. Container is running again
-	c.state.Status = ContainerStateRunning
-	// 2. Update PID of the container (without that stopping will fail)
 	pid, err := ReadConmonPidFile(c)
 	if err != nil {
 		return err
 	}
 
-	c.state.Pid = pid
-	// 3. Reset ExitCode (also needed for stopping)
-	c.state.ExitCode = nil
-	// 4. Set start time (also restore time)
-	c.state.Started = time.Now()
+	c.updateState(func(state *ContainerState) {
+		state.Status = ContainerStateRunning
+		state.Pid = pid
+		state.ExitCode = nil
+		state.Started = time.Now()
+	})
 
 	return nil
 }

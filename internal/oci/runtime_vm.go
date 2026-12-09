@@ -276,7 +276,7 @@ func (r *runtimeVM) CreateContainer(
 		// Create the container
 		if resp, err := r.task.Create(taskCtx, request); err != nil {
 			createdCh <- errdefs.FromGRPC(err)
-		} else if err := c.state.SetInitPid(int(resp.GetPid())); err != nil {
+		} else if err := c.setInitProcess(int(resp.GetPid()), nil); err != nil {
 			createdCh <- err
 		}
 
@@ -428,7 +428,9 @@ func (r *runtimeVM) StartContainer(ctx context.Context, c *Container) error {
 		return err
 	}
 
-	c.state.Started = time.Now()
+	c.updateState(func(state *ContainerState) {
+		state.Started = time.Now()
+	})
 
 	// Spawn a goroutine waiting for the container to terminate. Once it
 	// happens, the container status is retrieved to be updated.
@@ -787,8 +789,7 @@ func (r *runtimeVM) StopContainer(ctx context.Context, c *Container, timeout int
 	defer log.Debugf(ctx, "RuntimeVM.StopContainer() end")
 
 	if c.Spoofed() {
-		c.state.Status = ContainerStateStopped
-		c.state.Finished = time.Now()
+		c.markStopped()
 
 		return nil
 	}
@@ -835,8 +836,7 @@ func (r *runtimeVM) StopContainer(ctx context.Context, c *Container, timeout int
 
 		err := r.waitCtrTerminate(sig, stopCh, timeoutDuration)
 		if err == nil {
-			c.state.Finished = time.Now()
-			c.state.Status = ContainerStateStopped
+			c.markStopped()
 
 			return nil
 		}
@@ -856,8 +856,7 @@ func (r *runtimeVM) StopContainer(ctx context.Context, c *Container, timeout int
 		return err
 	}
 
-	c.state.Finished = time.Now()
-	c.state.Status = ContainerStateStopped
+	c.markStopped()
 
 	return nil
 }
@@ -868,7 +867,7 @@ func (r *runtimeVM) StopContainer(ctx context.Context, c *Container, timeout int
 // it is already stopped or paused. If the container is paused,
 // the function attempts to unpause it and update its status.
 func (r *runtimeVM) shouldBeStopped(ctx context.Context, c *Container) error {
-	switch c.State().Status {
+	switch c.Status() {
 	case ContainerStateStopped:
 		return ErrContainerStopped
 	case ContainerStatePaused:
@@ -912,7 +911,7 @@ func (r *runtimeVM) DeleteContainer(ctx context.Context, c *Container) error {
 		return nil
 	}
 
-	if c.state.OOMKilled {
+	if c.State().OOMKilled {
 		// Collect metric by container name
 		metrics.Instance().MetricContainersOOMCountTotalDelete(c.Name())
 	}
@@ -929,7 +928,7 @@ func (r *runtimeVM) deleteContainer(c *Container, force bool) error {
 	r.Unlock()
 
 	if !ok {
-		if c.state.Status == ContainerStateStopped {
+		if c.Status() == ContainerStateStopped {
 			return nil
 		}
 
@@ -971,16 +970,17 @@ func (r *runtimeVM) UpdateContainerStatus(ctx context.Context, c *Container) err
 }
 
 func markContainerStopped(c *Container) {
-	if c.state.Status != ContainerStateStopped || c.state.Finished.IsZero() {
-		c.state.Finished = time.Now()
-	}
+	c.updateState(func(state *ContainerState) {
+		if state.Status != ContainerStateStopped || state.Finished.IsZero() {
+			state.Finished = time.Now()
+		}
 
-	if c.state.Status != ContainerStateStopped || c.state.ExitCode == nil {
-		exitCode := int32(255)
-		c.state.ExitCode = &exitCode
-	}
+		if state.Status != ContainerStateStopped || state.ExitCode == nil {
+			state.ExitCode = new(int32(255))
+		}
 
-	c.state.Status = ContainerStateStopped
+		state.Status = ContainerStateStopped
+	})
 }
 
 // containerStateFromTaskStatus maps the status the shim reports to the state
@@ -1017,8 +1017,8 @@ func (r *runtimeVM) updateContainerStatus(ctx context.Context, c *Container) err
 		if err != nil {
 			// If the container is actually removed, this error is expected and should be ignored.
 			// In this case, the container's status should be "Stopped".
-			if c.state.Status == ContainerStateStopped {
-				log.Debugf(ctx, "Skipping status update for: %+v", c.state)
+			if c.Status() == ContainerStateStopped {
+				log.Debugf(ctx, "Skipping status update for: %+v", c.State())
 
 				return nil
 			}
@@ -1070,22 +1070,25 @@ func (r *runtimeVM) updateContainerStatus(ctx context.Context, c *Container) err
 		return fmt.Errorf("failed to restore container io: %w", err)
 	}
 
-	status := c.state.Status
-
-	if state, ok := containerStateFromTaskStatus(response.GetStatus()); ok {
-		status = state
-	}
-
-	c.state.Status = status
-	c.state.Finished = response.GetExitedAt().AsTime()
+	status, known := containerStateFromTaskStatus(response.GetStatus())
 	exitCode := int32(response.GetExitStatus())
-	c.state.ExitCode = &exitCode
-	c.state.Pid = int(response.GetPid())
+
+	c.updateState(func(state *ContainerState) {
+		if known {
+			state.Status = status
+		}
+
+		state.Finished = response.GetExitedAt().AsTime()
+		state.ExitCode = &exitCode
+		state.Pid = int(response.GetPid())
+	})
 
 	if exitCode != 0 {
 		oomFilePath := filepath.Join(c.bundlePath, "oom")
 		if _, err = os.Stat(oomFilePath); err == nil {
-			c.state.OOMKilled = true
+			c.updateState(func(state *ContainerState) {
+				state.OOMKilled = true
+			})
 
 			// Collect total metric
 			metrics.Instance().MetricContainersOOMTotalInc()
@@ -1479,7 +1482,7 @@ func (r *runtimeVM) IsContainerAlive(ctx context.Context, c *Container) (bool, e
 	// there is nothing to ask, but a container CRI-O already recorded as stopped
 	// is not alive.
 	if r.task == nil {
-		if c.State().Status == ContainerStateStopped {
+		if c.Status() == ContainerStateStopped {
 			return false, nil
 		}
 

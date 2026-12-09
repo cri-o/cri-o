@@ -59,7 +59,7 @@ var _ = t.Describe("Container", func() {
 		Expect(sut.CheckpointPath()).To(Equal("dir/checkpoint"))
 		Expect(sut.StatePath()).To(Equal("dir/state.json"))
 		Expect(sut.Metadata()).To(Equal(&types.ContainerMetadata{}))
-		Expect(sut.StateNoLock().Version).To(BeEmpty())
+		Expect(sut.State().Version).To(BeEmpty())
 		Expect(sut.GetStopSignal()).To(Equal("15"))
 		Expect(sut.CreatedAt().UnixNano()).
 			To(BeNumerically("<", time.Now().UnixNano()))
@@ -78,6 +78,39 @@ var _ = t.Describe("Container", func() {
 
 		// Then
 		Expect(sut.Spec()).To(Equal(newSpec))
+	})
+
+	It("isolates lifecycle snapshots from nested input and output changes", func() {
+		initial := &oci.ContainerState{
+			State:                   specs.State{Annotations: map[string]string{"key": "original"}},
+			ExitCode:                new(int32(17)),
+			ContainerMonitorProcess: &oci.ContainerMonitorProcess{Pid: 123},
+		}
+		sut.SetState(initial)
+
+		initial.Annotations["key"] = "changed input"
+		*initial.ExitCode = 1
+		initial.ContainerMonitorProcess.Pid = 456
+
+		snapshot := sut.State()
+		Expect(snapshot.Annotations).To(HaveKeyWithValue("key", "original"))
+		Expect(snapshot.ExitCode).To(HaveValue(Equal(int32(17))))
+		Expect(snapshot.ContainerMonitorProcess.Pid).To(Equal(123))
+
+		snapshot.Annotations["key"] = "changed snapshot"
+		*snapshot.ExitCode = 2
+		snapshot.ContainerMonitorProcess.Pid = 789
+
+		snapshot = sut.State()
+		Expect(snapshot.Annotations).To(HaveKeyWithValue("key", "original"))
+		Expect(snapshot.ExitCode).To(HaveValue(Equal(int32(17))))
+		Expect(snapshot.ContainerMonitorProcess.Pid).To(Equal(123))
+
+		sut.SetState(&oci.ContainerState{})
+		snapshot = sut.State()
+		Expect(snapshot.Annotations).To(BeNil())
+		Expect(snapshot.ExitCode).To(BeNil())
+		Expect(snapshot.ContainerMonitorProcess).To(BeNil())
 	})
 
 	It("should succeed to set created", func() {

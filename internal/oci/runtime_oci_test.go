@@ -5,10 +5,12 @@ import (
 	"math/rand"
 	"os"
 	"os/exec"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/opencontainers/runtime-spec/specs-go"
 	"go.uber.org/mock/gomock"
 	kwait "k8s.io/apimachinery/pkg/util/wait"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
@@ -278,6 +280,76 @@ var _ = t.Describe("Oci", func() {
 })
 
 var _ = t.Describe("UpdateContainerStatus", func() {
+	It("keeps cached state accessible and preserves the seccomp reason during a refresh", func() {
+		c := newTestContainerWithBundle(t.MustTempDir("bundle"))
+		c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateCreated}})
+
+		cfg, err := libconfig.DefaultConfig()
+		Expect(err).ToNot(HaveOccurred())
+
+		cfg.ContainerAttachSocketDir = t.MustTempDir("attach-socket")
+		r, err := oci.New(cfg)
+		Expect(err).ToNot(HaveOccurred())
+
+		runtime := oci.NewRuntimeOCI(r, &libconfig.RuntimeHandler{})
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+
+		runner := runnerMock.NewMockCommandRunner(mockCtrl)
+		cmdrunner.SetMocked(runner)
+
+		defer cmdrunner.ResetPrependedCmd()
+		defer unblock()
+
+		runner.EXPECT().
+			Command(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ string, _ ...string) *exec.Cmd {
+				close(entered)
+				<-release
+
+				return exec.Command("/usr/bin/printf", "%s",
+					`{"status":"running","pid":123,"seccompKilled":false,"error":"runtime detail"}`)
+			})
+
+		refreshed := make(chan error, 1)
+		go func() {
+			refreshed <- runtime.UpdateContainerStatus(context.Background(), c)
+		}()
+
+		Eventually(entered).WithTimeout(time.Second).Should(BeClosed())
+
+		observed := make(chan *oci.ContainerState, 1)
+
+		go func() {
+			c.SetSeccompKilled("Used forbidden syscalls: chmod")
+
+			observed <- c.State()
+		}()
+
+		var snapshot *oci.ContainerState
+		Eventually(observed).WithTimeout(time.Second).Should(Receive(&snapshot))
+		Expect(snapshot.Status).To(BeEquivalentTo(oci.ContainerStateCreated))
+
+		lockedState := make(chan *oci.ContainerState, 1)
+
+		go func() {
+			lockedState <- c.StateWithOpLock()
+		}()
+
+		Consistently(lockedState, 50*time.Millisecond).ShouldNot(Receive())
+
+		unblock()
+		Eventually(refreshed).WithTimeout(time.Second).Should(Receive(Succeed()))
+		Eventually(lockedState).WithTimeout(time.Second).Should(Receive(&snapshot))
+
+		Expect(snapshot.Status).To(BeEquivalentTo(oci.ContainerStateRunning))
+		Expect(snapshot.Pid).To(Equal(123))
+		Expect(snapshot.SeccompKilled).To(BeTrue())
+		Expect(snapshot.Error).To(Equal("Used forbidden syscalls: chmod"))
+	})
+
 	It("should wait for exit file when runtime state fails for fast-exiting container", func() {
 		// Set up a container with a temp directory for exit file.
 		containerDir := t.MustTempDir("container-dir")
@@ -340,7 +412,7 @@ var _ = t.Describe("UpdateContainerStatus", func() {
 
 		Expect(sut.State().ExitCode).NotTo(BeNil())
 		Expect(*sut.State().ExitCode).To(Equal(int32(0)))
-		Expect(string(sut.State().Status)).To(Equal(oci.ContainerStateStopped))
+		Expect(string(sut.Status())).To(Equal(oci.ContainerStateStopped))
 	})
 
 	It("should default to exit code 255 when exit file never appears", func() {

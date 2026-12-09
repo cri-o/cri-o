@@ -43,6 +43,12 @@ var (
 )
 
 // Container represents a runtime container.
+//
+// stateMu prevents data races on state and created. Consistency across
+// lifecycle operations requires separate coordination. Holding stateMu can
+// block any container operation that accesses state. Use it only for
+// in-memory work that completes immediately. Release it before runtime calls,
+// I/O, or waits.
 type Container struct {
 	criContainer   *types.Container
 	volumes        []ContainerVolume
@@ -62,7 +68,8 @@ type Container struct {
 	conmonCgroupfsPath string
 	crioAnnotations    fields.Set
 	state              *ContainerState
-	opLock             sync.RWMutex // For handling the container OCI runtime state transitions (i.e: anything that needs to call OCI runtime)
+	stateMu            sync.RWMutex // Protects state and created independently of runtime commands.
+	opLock             sync.RWMutex // Serializes runtime operations.
 	metaLock           sync.RWMutex // For handling the internal oci.Container metadata. Currently only used for Spec and Resources fields
 	spec               *specs.Spec
 	idMappings         *idtools.IDMappings
@@ -269,7 +276,7 @@ func (c *Container) CRIContainer() *types.Container {
 	// collection, but need to if the container changes state.
 	newState := types.ContainerState_CONTAINER_UNKNOWN
 
-	switch c.StateNoLock().Status {
+	switch c.Status() {
 	case ContainerStateCreated:
 		newState = types.ContainerState_CONTAINER_CREATED
 	case ContainerStateRunning, ContainerStatePaused:
@@ -374,7 +381,9 @@ func (c *Container) FromDisk() error {
 		)
 	}
 
+	c.stateMu.Lock()
 	c.state = tmpState
+	c.stateMu.Unlock()
 
 	return nil
 }
@@ -403,6 +412,32 @@ func (cstate *ContainerState) SetInitPid(pid int) error {
 	return nil
 }
 
+// setInitProcess publishes the verified process identities together.
+func (c *Container) setInitProcess(pid int, monitor *ContainerMonitorProcess) error {
+	var process ContainerState
+	if err := process.SetInitPid(pid); err != nil {
+		return err
+	}
+
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+
+	if c.state.InitPid != 0 || c.state.InitStartTime != "" {
+		return fmt.Errorf(
+			"pid and start time already initialized: %d %s",
+			c.state.InitPid,
+			c.state.InitStartTime,
+		)
+	}
+
+	c.state.InitPid = process.InitPid
+	c.state.InitStartTime = process.InitStartTime
+
+	c.state.ContainerMonitorProcess = monitor
+
+	return nil
+}
+
 // StatePath returns the containers state.json path.
 func (c *Container) StatePath() string {
 	return filepath.Join(c.dir, "state.json")
@@ -410,17 +445,25 @@ func (c *Container) StatePath() string {
 
 // CreatedAt returns the container creation time.
 func (c *Container) CreatedAt() time.Time {
+	c.stateMu.RLock()
+	defer c.stateMu.RUnlock()
+
 	return c.state.Created
 }
 
 // CheckpointedAt returns the container checkpoint time.
 func (c *Container) CheckpointedAt() time.Time {
+	c.stateMu.RLock()
+	defer c.stateMu.RUnlock()
+
 	return c.state.CheckpointedAt
 }
 
 // SetCheckpointedAt sets the time of checkpointing.
 func (c *Container) SetCheckpointedAt(checkpointedAt time.Time) {
-	c.state.CheckpointedAt = checkpointedAt
+	c.updateState(func(state *ContainerState) {
+		state.CheckpointedAt = checkpointedAt
+	})
 }
 
 // Name returns the name of the container.
@@ -512,18 +555,78 @@ func (c *Container) Metadata() *types.ContainerMetadata {
 	return c.criContainer.GetMetadata()
 }
 
-// State returns the state of the running container.
+// State returns a detached snapshot, or nil if no state has been initialized.
 func (c *Container) State() *ContainerState {
+	snapshot, ok := c.stateSnapshot()
+	if !ok {
+		return nil
+	}
+
+	return &snapshot
+}
+
+func (c *Container) stateSnapshot() (ContainerState, bool) {
+	c.stateMu.RLock()
+	defer c.stateMu.RUnlock()
+
+	if c.state == nil {
+		return ContainerState{}, false
+	}
+
+	return c.state.clone(), true
+}
+
+// StateWithOpLock returns a detached snapshot while holding opLock for reading.
+//
+// TODO: Remove this accessor when StartContainer reserves lifecycle admission before reading state.
+func (c *Container) StateWithOpLock() *ContainerState {
 	c.opLock.RLock()
 	defer c.opLock.RUnlock()
 
-	return c.state
+	return c.State()
 }
 
-// StateNoLock returns the state of a container without using a lock.
-// It has been known to cause segfaults in the past so it really should be used sparingly.
-func (c *Container) StateNoLock() *ContainerState {
-	return c.state
+// Status returns the cached runtime status without waiting for a runtime command.
+func (c *Container) Status() specs.ContainerState {
+	c.stateMu.RLock()
+	defer c.stateMu.RUnlock()
+
+	if c.state == nil {
+		return ""
+	}
+
+	return c.state.Status
+}
+
+func (state *ContainerState) clone() ContainerState {
+	snapshot := *state
+
+	snapshot.Annotations = maps.Clone(state.Annotations)
+	if state.ExitCode != nil {
+		snapshot.ExitCode = new(*state.ExitCode)
+	}
+
+	if state.ContainerMonitorProcess != nil {
+		snapshot.ContainerMonitorProcess = new(*state.ContainerMonitorProcess)
+	}
+
+	return snapshot
+}
+
+// updateState applies a short in-memory change. The callback must not retain state.
+func (c *Container) updateState(update func(*ContainerState)) {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+
+	update(c.state)
+}
+
+// SetSeccompKilled records the seccomp exit reason together with its flag.
+func (c *Container) SetSeccompKilled(reason string) {
+	c.updateState(func(state *ContainerState) {
+		state.SeccompKilled = true
+		state.Error = reason
+	})
 }
 
 // AddVolume adds a volume to list of container volumes.
@@ -558,11 +661,17 @@ func (c *Container) IDMappings() *idtools.IDMappings {
 
 // SetCreated sets the created flag to true once container is created.
 func (c *Container) SetCreated() {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+
 	c.created = true
 }
 
 // Created returns whether the container was created successfully.
 func (c *Container) Created() bool {
+	c.stateMu.RLock()
+	defer c.stateMu.RUnlock()
+
 	return c.created
 }
 
@@ -570,11 +679,13 @@ func (c *Container) Created() bool {
 func (c *Container) SetStartFailed(err error) {
 	c.opLock.Lock()
 	defer c.opLock.Unlock()
-	// adjust finished and started times
-	c.state.Finished, c.state.Started = c.state.Created, c.state.Created
-	if err != nil {
-		c.state.Error = err.Error()
-	}
+
+	c.updateState(func(state *ContainerState) {
+		state.Finished, state.Started = state.Created, state.Created
+		if err != nil && !state.SeccompKilled {
+			state.Error = err.Error()
+		}
+	})
 }
 
 // Description returns a description for the container.
@@ -642,32 +753,35 @@ func (c *Container) Pid() (int, error) {
 // It checks that we have an InitPid defined in the state, that PID can be found
 // and it is the same process that was originally started by the runtime.
 func (c *Container) pid() (int, string, error) { //nolint:gocritic // Ignore unnamedResult false positive.
-	if c.state == nil {
+	c.stateMu.RLock()
+
+	if c.state == nil || c.state.InitPid <= 0 {
+		c.stateMu.RUnlock()
+
 		return 0, "", ErrNotInitialized
 	}
 
-	if c.state.InitPid <= 0 {
-		return 0, "", ErrNotInitialized
-	}
+	pid, initPid, initStartTime := c.state.Pid, c.state.InitPid, c.state.InitStartTime
+	c.stateMu.RUnlock()
 
 	// container has stopped (as pid is initialized but the runc state has overwritten it)
-	if c.state.Pid == 0 {
+	if pid == 0 {
 		return 0, "", ErrNotFound
 	}
 
-	if err := unix.Kill(c.state.InitPid, 0); err != nil {
+	if err := unix.Kill(initPid, 0); err != nil {
 		if errors.Is(err, unix.ESRCH) {
 			return 0, "", ErrNotFound
 		}
 
 		return 0, "", fmt.Errorf(
 			"error checking if process %d is running: %w",
-			c.state.InitPid,
+			initPid,
 			err,
 		)
 	}
 
-	state, err := c.verifyPid()
+	state, err := verifyPid(initPid, initStartTime)
 	if err != nil {
 		return 0, "", err
 	}
@@ -682,25 +796,25 @@ func (c *Container) pid() (int, string, error) { //nolint:gocritic // Ignore unn
 		return 0, "", ErrNotFound
 	}
 
-	return c.state.InitPid, state, nil
+	return initPid, state, nil
 }
 
 // verifyPid checks that the start time for the process on the node is the same
 // as the start time we saved after creating the container.
 // This is the simplest way to verify we are operating on the container
 // process, and haven't run into PID wrap.
-func (c *Container) verifyPid() (string, error) {
-	state, startTime, err := getPidStatData(c.state.InitPid)
+func verifyPid(pid int, initStartTime string) (string, error) {
+	state, startTime, err := getPidStatData(pid)
 	if err != nil {
 		return "", err
 	}
 
-	if c.state.InitStartTime != startTime {
+	if initStartTime != startTime {
 		return "", fmt.Errorf(
 			"PID %d is running but has start time of %s, whereas the saved start time is %s. PID wrap may have occurred",
-			c.state.InitPid,
+			pid,
 			startTime,
-			c.state.InitStartTime,
+			initStartTime,
 		)
 	}
 
@@ -719,9 +833,18 @@ func (c *Container) Spoofed() bool {
 // known, for example because it was recovered from the exit file. The stop
 // loop's completion time is only a fallback and must not overwrite it.
 func (c *Container) setFinishedIfUnset() {
-	if c.state.Finished.IsZero() {
-		c.state.Finished = time.Now()
-	}
+	c.updateState(func(state *ContainerState) {
+		if state.Finished.IsZero() {
+			state.Finished = time.Now()
+		}
+	})
+}
+
+func (c *Container) markStopped() {
+	c.updateState(func(state *ContainerState) {
+		state.Status = ContainerStateStopped
+		state.Finished = time.Now()
+	})
 }
 
 // SetAsStopping marks a container as being stopped.
@@ -1079,7 +1202,11 @@ func (c *Container) SetMonitorProcess(ctx context.Context) {
 		return
 	}
 
-	if c.state.ContainerMonitorProcess == nil {
+	c.stateMu.RLock()
+	monitor := c.state.ContainerMonitorProcess
+	c.stateMu.RUnlock()
+
+	if monitor == nil {
 		// We can't verify the conmon process when ContainerMonitorProcess is nil
 		// because without pidStartTime, we are not sure whether the process of
 		// the pid is actually the conmon process or a different process.
@@ -1093,7 +1220,7 @@ func (c *Container) SetMonitorProcess(ctx context.Context) {
 	}
 
 	// Check if the conmon process is the same process when the container was created.
-	monitorPid := c.state.ContainerMonitorProcess.Pid
+	monitorPid := monitor.Pid
 
 	err := func() error {
 		startTime, err := getPidStartTime(monitorPid)
@@ -1101,7 +1228,7 @@ func (c *Container) SetMonitorProcess(ctx context.Context) {
 			return fmt.Errorf("get conmon process start time: %w", err)
 		}
 
-		if c.state.ContainerMonitorProcess.StartTime != startTime {
+		if monitor.StartTime != startTime {
 			return errors.New("conmon process has gone because the start time changed")
 		}
 
@@ -1113,7 +1240,11 @@ func (c *Container) SetMonitorProcess(ctx context.Context) {
 		return nil
 	}()
 	if err != nil {
-		c.state.ContainerMonitorProcess = nil
+		c.updateState(func(state *ContainerState) {
+			if state.ContainerMonitorProcess == monitor {
+				state.ContainerMonitorProcess = nil
+			}
+		})
 		log.Errorf(ctx, "Failed to load conmon process for container %s: %q", c.ID(), err)
 	}
 }

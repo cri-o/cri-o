@@ -302,14 +302,14 @@ func (r *runtimePod) CreateContainer(
 	if err != nil {
 		return fmt.Errorf("create container: %w", err)
 	}
-	// Now we know the container has started, save the pid to verify against future calls.
-	if err := c.state.SetInitPid(int(resp.PID)); err != nil {
-		return fmt.Errorf("set init PID: %w", err)
-	}
 
-	c.state.ContainerMonitorProcess, err = r.getConmonrsProcess()
+	monitor, err := r.getConmonrsProcess()
 	if err != nil {
 		return err
+	}
+
+	if err := c.setInitProcess(int(resp.PID), monitor); err != nil {
+		return fmt.Errorf("set init process: %w", err)
 	}
 
 	c.SetMonitorProcess(ctx)

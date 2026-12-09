@@ -16,22 +16,33 @@ import (
 
 // SetState sets the container state.
 func (c *Container) SetState(state *ContainerState) {
-	c.state = state
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+
+	if state == nil {
+		c.state = nil
+
+		return
+	}
+
+	snapshot := state.clone()
+	c.state = &snapshot
 }
 
 // SetStateAndSpoofPid sets the container state
 // as well as configures the ProcessInformation to succeed
 // useful for tests that don't care about pid handling.
 func (c *Container) SetStateAndSpoofPid(state *ContainerState) {
+	snapshot := state.clone()
 	// we do this hack because most of the tests
 	// don't care to set a Pid.
 	// but rely on calling Pid()
-	if state.Pid == 0 {
-		state.Pid = 1
-		state.SetInitPid(state.Pid) //nolint:errcheck // error not relevant in test setup
+	if snapshot.Pid == 0 {
+		snapshot.Pid = 1
+		snapshot.SetInitPid(snapshot.Pid) //nolint:errcheck // error not relevant in test setup
 	}
 
-	c.state = state
+	c.SetState(&snapshot)
 }
 
 type RuntimeOCI struct {
