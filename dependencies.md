@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Wed, 09 Dec 2026 11:38:09 UTC for commit [41c7f36][0]._
+_Generated on Wed, 09 Dec 2026 17:52:29 UTC for commit [90b8ac0][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/41c7f36fab07814923d6eb6ee0b92ef65080d8ff
+[0]: https://github.com/cri-o/cri-o/commit/90b8ac045f08e7f78ec534dc46c093109a46dac6
 
 ## Outdated Dependencies
 
@@ -11,7 +11,7 @@ _Generated on Wed, 09 Dec 2026 11:38:09 UTC for commit [41c7f36][0]._
 | github.com/checkpoint-restore/checkpointctl                                 | v1.6.0                             | v1.7.0                             | true   | true             |
 | github.com/containerd/containerd/api                                        | v1.10.0                            | v1.12.0                            | true   | true             |
 | github.com/containers/conmon                                                | v2.0.20+incompatible               | v2.2.1+incompatible                | true   | true             |
-| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261209014438-fefcf3ee5f73 | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261209114356-498b1c19df7c | true   | true             |
 | github.com/onsi/ginkgo/v2                                                   | v2.35.0                            | v2.36.0                            | true   | true             |
 | github.com/onsi/gomega                                                      | v1.44.0                            | v1.45.0                            | true   | true             |
 | go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc | v0.72.0                            | v0.73.0                            | true   | true             |
@@ -19,6 +19,7 @@ _Generated on Wed, 09 Dec 2026 11:38:09 UTC for commit [41c7f36][0]._
 | go.podman.io/image/v5                                                       | v5.40.0                            | v5.42.1                            | true   | true             |
 | go.podman.io/storage                                                        | v1.63.0                            | v1.65.1                            | true   | true             |
 | golang.org/x/net                                                            | v0.63.0                            | v0.64.0                            | true   | true             |
+| golang.org/x/sys                                                            | v0.50.0                            | v0.51.0                            | true   | true             |
 | google.golang.org/grpc                                                      | v1.85.0                            | v1.85.1                            | true   | true             |
 | k8s.io/api                                                                  | v0.38.0-beta.0                     | v0.39.0-alpha.0                    | true   | true             |
 | k8s.io/apimachinery                                                         | v0.38.0-beta.0                     | v0.39.0-alpha.0                    | true   | true             |
@@ -27,7 +28,7 @@ _Generated on Wed, 09 Dec 2026 11:38:09 UTC for commit [41c7f36][0]._
 | k8s.io/cri-client                                                           | v0.38.0-beta.0                     | v0.39.0-alpha.0                    | true   | true             |
 | k8s.io/cri-streaming                                                        | v0.38.0-beta.0                     | v0.39.0-alpha.0                    | true   | true             |
 | k8s.io/kubelet                                                              | v0.38.0-beta.0                     | v0.39.0-alpha.0                    | true   | true             |
-| k8s.io/utils                                                                | v0.0.0-20260626114624-be93311217bd | v0.0.0-20261203222508-229abab9d2c4 | true   | true             |
+| k8s.io/utils                                                                | v0.0.0-20260626114624-be93311217bd | v0.0.0-20261209134722-0fdc4ec4e9cd | true   | true             |
 
 ## All Dependencies
 
@@ -36,7 +37,7 @@ _Generated on Wed, 09 Dec 2026 11:38:09 UTC for commit [41c7f36][0]._
 | capnproto.org/go/capnp/v3                                                   | v3.1.0-alpha.2                        |                                    | false  | true             |
 | cel.dev/expr                                                                | v0.25.3                               | v0.26.0                            | false  | true             |
 | chainguard.dev/go-grpc-kit                                                  | v0.17.17                              | v0.21.0                            | false  | true             |
-| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.33                            | false  | true             |
+| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.37                            | false  | true             |
 | cloud.google.com/go                                                         | v0.123.0                              |                                    | false  | true             |
 | cloud.google.com/go/accessapproval                                          | v1.8.8                                | v1.15.1                            | false  | true             |
 | cloud.google.com/go/accesscontextmanager                                    | v1.9.7                                | v1.17.1                            | false  | true             |
@@ -344,7 +345,7 @@ _Generated on Wed, 09 Dec 2026 11:38:09 UTC for commit [41c7f36][0]._
 | github.com/golang/snappy                                                    | v1.0.0                                |                                    | false  | true             |
 | github.com/google/btree                                                     | v1.1.3                                |                                    | false  | true             |
 | github.com/google/certificate-transparency-go                               | v1.3.3                                | v1.5.0                             | false  | true             |
-| github.com/google/gnostic-models                                            | v0.7.1                                | v0.7.2                             | false  | true             |
+| github.com/google/gnostic-models                                            | v0.7.1                                | v0.7.3                             | false  | true             |
 | github.com/google/go-cmp                                                    | v0.7.0                                |                                    | true   | true             |
 | github.com/google/go-containerregistry                                      | v0.22.1                               |                                    | false  | true             |
 | github.com/google/go-intervals                                              | v0.0.2                                |                                    | false  | true             |
@@ -389,7 +390,7 @@ _Generated on Wed, 09 Dec 2026 11:38:09 UTC for commit [41c7f36][0]._
 | github.com/jpillora/backoff                                                 | v1.0.0                                | v1.1.0                             | false  | true             |
 | github.com/json-iterator/go                                                 | v1.1.12                               |                                    | true   | true             |
 | github.com/julienschmidt/httprouter                                         | v1.3.0                                |                                    | false  | true             |
-| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261209014438-fefcf3ee5f73 | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261209114356-498b1c19df7c | true   | true             |
 | github.com/kelseyhightower/envconfig                                        | v1.4.0                                |                                    | false  | true             |
 | github.com/keybase/go-keychain                                              | v0.0.1                                |                                    | false  | true             |
 | github.com/kisielk/errcheck                                                 | v1.5.0                                | v1.30.0                            | false  | true             |
@@ -607,18 +608,18 @@ _Generated on Wed, 09 Dec 2026 11:38:09 UTC for commit [41c7f36][0]._
 | go.yaml.in/yaml/v3                                                          | v3.0.6                                |                                    | false  | true             |
 | go.yaml.in/yaml/v4                                                          | v4.0.0                                |                                    | false  | true             |
 | goa.design/goa/v3                                                           | v3.26.0                               | v3.37.0                            | false  | true             |
-| golang.org/x/crypto                                                         | v0.59.0                               | v0.60.0                            | false  | true             |
+| golang.org/x/crypto                                                         | v0.59.0                               | v0.61.0                            | false  | true             |
 | golang.org/x/crypto/openpgp                                                 | v0.1.0-deprecated                     |                                    | false  | true             |
 | golang.org/x/exp                                                            | v0.0.0-20261113113407-e3970619a1a4    | v0.0.0-20261206190424-7640f1e0f9bf | false  | true             |
 | golang.org/x/exp/typeparams                                                 | v0.0.0-20231108232855-2478ac86f678    | v0.0.0-20261206190424-7640f1e0f9bf | false  | true             |
-| golang.org/x/mod                                                            | v0.43.0                               |                                    | false  | true             |
+| golang.org/x/mod                                                            | v0.43.0                               | v0.44.0                            | false  | true             |
 | golang.org/x/net                                                            | v0.63.0                               | v0.64.0                            | true   | true             |
 | golang.org/x/oauth2                                                         | v0.37.0                               | v0.38.0                            | false  | true             |
 | golang.org/x/sync                                                           | v0.25.0                               |                                    | true   | true             |
-| golang.org/x/sys                                                            | v0.50.0                               |                                    | true   | true             |
-| golang.org/x/telemetry                                                      | v0.0.0-20261009151841-97e8ea77aa2a    | v0.0.0-20261202151440-a64a06f94404 | false  | true             |
-| golang.org/x/term                                                           | v0.48.0                               |                                    | false  | true             |
-| golang.org/x/text                                                           | v0.44.0                               |                                    | false  | true             |
+| golang.org/x/sys                                                            | v0.50.0                               | v0.51.0                            | true   | true             |
+| golang.org/x/telemetry                                                      | v0.0.0-20261009151841-97e8ea77aa2a    | v0.0.0-20261209163622-71384a4e5764 | false  | true             |
+| golang.org/x/term                                                           | v0.48.0                               | v0.49.0                            | false  | true             |
+| golang.org/x/text                                                           | v0.44.0                               | v0.45.0                            | false  | true             |
 | golang.org/x/time                                                           | v0.16.0                               |                                    | false  | true             |
 | golang.org/x/tools                                                          | v0.52.1-0.20261106145633-d407941a339a | v0.53.0                            | false  | true             |
 | golang.org/x/tools/go/expect                                                | v0.1.0-deprecated                     | v0.1.1-deprecated                  | false  | true             |
@@ -653,7 +654,7 @@ _Generated on Wed, 09 Dec 2026 11:38:09 UTC for commit [41c7f36][0]._
 | k8s.io/kube-openapi                                                         | v0.0.0-20261014044854-ca3452a79603    | v0.0.0-20261124193638-7c5f465a2be7 | false  | true             |
 | k8s.io/kubelet                                                              | v0.38.0-beta.0                        | v0.39.0-alpha.0                    | true   | true             |
 | k8s.io/streaming                                                            | v0.38.0-beta.0                        | v0.39.0-alpha.0                    | false  | true             |
-| k8s.io/utils                                                                | v0.0.0-20260626114624-be93311217bd    | v0.0.0-20261203222508-229abab9d2c4 | true   | true             |
+| k8s.io/utils                                                                | v0.0.0-20260626114624-be93311217bd    | v0.0.0-20261209134722-0fdc4ec4e9cd | true   | true             |
 | pgregory.net/rapid                                                          | v1.2.0                                | v1.3.0                             | false  | true             |
 | sigs.k8s.io/json                                                            | v0.0.0-20250730193827-2d320260d730    | v0.0.0-20260909141634-11ed52e25bc5 | false  | true             |
 | sigs.k8s.io/knftables                                                       | v0.0.22                               |                                    | true   | true             |
