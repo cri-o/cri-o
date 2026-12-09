@@ -82,7 +82,7 @@ func (s *Server) getContainerInfo(
 		isInfra = true
 	}
 	// TODO(mrunalp): should we call UpdateStatus()?
-	ctrState := ctr.StateNoLock()
+	ctrState := ctr.State()
 	if ctrState == nil {
 		return types.ContainerInfo{}, errCtrStateNil
 	}
@@ -250,7 +250,7 @@ func (s *Server) GetExtendInterfaceMux(enableProfile bool) *chi.Mux {
 				return
 			}
 
-			ctrStatus := ctr.State().Status
+			ctrStatus := ctr.Status()
 			if ctrStatus != oci.ContainerStateRunning && ctrStatus != oci.ContainerStateCreated {
 				http.Error(
 					w,
@@ -298,7 +298,7 @@ func (s *Server) GetExtendInterfaceMux(enableProfile bool) *chi.Mux {
 				return
 			}
 
-			ctrStatus := ctr.State().Status
+			ctrStatus := ctr.Status()
 			if ctrStatus != oci.ContainerStatePaused {
 				http.Error(w,
 					fmt.Sprintf("container is not in paused state, now is %s", ctrStatus),

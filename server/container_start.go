@@ -82,7 +82,7 @@ func (s *Server) StartContainer(
 		return &types.StartContainerResponse{}, nil
 	}
 
-	state := c.State()
+	state := c.StateWithOpLock()
 	if state.Status != oci.ContainerStateCreated {
 		return nil, fmt.Errorf("container %s is not in created state: %s", c.ID(), state.Status)
 	}
@@ -143,7 +143,7 @@ func (s *Server) StartContainer(
 		"description": c.Description(),
 		"containerID": c.ID(),
 		"sandboxID":   sandbox.ID(),
-		"PID":         state.Pid,
+		"PID":         c.State().Pid,
 	}).Infof("Started container")
 
 	return &types.StartContainerResponse{}, nil

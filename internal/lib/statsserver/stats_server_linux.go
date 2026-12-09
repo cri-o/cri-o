@@ -75,7 +75,7 @@ func (ss *StatsServer) updateSandbox(sb *sandbox.Sandbox) *types.PodSandboxStats
 	diskStatsEnabled := slices.Contains(ss.Config().EnabledPodMetrics(), config.DiskMetrics)
 
 	for _, c := range containersList {
-		if c.StateNoLock().Status == oci.ContainerStateStopped {
+		if c.Status() == oci.ContainerStateStopped {
 			continue
 		}
 
@@ -135,7 +135,7 @@ func (ss *StatsServer) updateContainerStats(
 		return nil
 	}
 
-	if c.StateNoLock().Status == oci.ContainerStateStopped {
+	if c.Status() == oci.ContainerStateStopped {
 		return nil
 	}
 
@@ -232,7 +232,7 @@ func (ss *StatsServer) updatePodSandboxMetrics(sb *sandbox.Sandbox) *SandboxMetr
 
 	for _, c := range containersList {
 		// Skip if the container is stopped.
-		if c.StateNoLock().Status == oci.ContainerStateStopped {
+		if c.Status() == oci.ContainerStateStopped {
 			continue
 		}
 
