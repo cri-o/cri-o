@@ -308,6 +308,29 @@ function teardown() {
 	crictl rmp "$pod_id"
 }
 
+@test "crictl stats should not crash crio" {
+	if [[ $RUNTIME_TYPE != vm ]]; then
+		skip "only applicable to vm runtime type"
+	fi
+
+	start_crio
+
+	pod_id=$(crictl runp "$TESTDATA"/sandbox_config.json)
+	ctr_id=$(crictl create "$pod_id" "$TESTDATA"/container_sleep.json "$TESTDATA"/sandbox_config.json)
+	crictl start "$ctr_id"
+
+	# A VM runtime may leave optional fields out of its stats payload.
+	# CRI-O must survive that and keep serving requests.
+	output=$(crictl stats -o json)
+	jq -e '.stats[0].attributes.id == "'"$ctr_id"'"' <<< "$output"
+
+	output=$(crictl statsp --id "$pod_id" -o json)
+	jq -e '.stats[0].attributes.id == "'"$pod_id"'"' <<< "$output"
+
+	# The daemon is still serving after the stats calls.
+	crictl version > /dev/null
+}
+
 @test "crio vm pod with signal trapping container deletes gracefully" {
 	if [[ $RUNTIME_TYPE != vm ]]; then
 		skip "only applicable to vm runtime type"
