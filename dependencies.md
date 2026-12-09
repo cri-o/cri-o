@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Wed, 09 Dec 2026 17:52:29 UTC for commit [90b8ac0][0]._
+_Generated on Wed, 09 Dec 2026 19:31:36 UTC for commit [2821621][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/90b8ac045f08e7f78ec534dc46c093109a46dac6
+[0]: https://github.com/cri-o/cri-o/commit/2821621d477de0f7a0e9f05370ea066ac7a0fd10
 
 ## Outdated Dependencies
 
@@ -18,7 +18,7 @@ _Generated on Wed, 09 Dec 2026 17:52:29 UTC for commit [90b8ac0][0]._
 | go.podman.io/common                                                         | v0.68.1                            | v0.70.0                            | true   | true             |
 | go.podman.io/image/v5                                                       | v5.40.0                            | v5.42.1                            | true   | true             |
 | go.podman.io/storage                                                        | v1.63.0                            | v1.65.1                            | true   | true             |
-| golang.org/x/net                                                            | v0.63.0                            | v0.64.0                            | true   | true             |
+| golang.org/x/net                                                            | v0.63.0                            | v0.65.0                            | true   | true             |
 | golang.org/x/sys                                                            | v0.50.0                            | v0.51.0                            | true   | true             |
 | google.golang.org/grpc                                                      | v1.85.0                            | v1.85.1                            | true   | true             |
 | k8s.io/api                                                                  | v0.38.0-beta.0                     | v0.39.0-alpha.0                    | true   | true             |
@@ -37,7 +37,7 @@ _Generated on Wed, 09 Dec 2026 17:52:29 UTC for commit [90b8ac0][0]._
 | capnproto.org/go/capnp/v3                                                   | v3.1.0-alpha.2                        |                                    | false  | true             |
 | cel.dev/expr                                                                | v0.25.3                               | v0.26.0                            | false  | true             |
 | chainguard.dev/go-grpc-kit                                                  | v0.17.17                              | v0.21.0                            | false  | true             |
-| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.37                            | false  | true             |
+| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.38                            | false  | true             |
 | cloud.google.com/go                                                         | v0.123.0                              |                                    | false  | true             |
 | cloud.google.com/go/accessapproval                                          | v1.8.8                                | v1.15.1                            | false  | true             |
 | cloud.google.com/go/accesscontextmanager                                    | v1.9.7                                | v1.17.1                            | false  | true             |
@@ -613,7 +613,7 @@ _Generated on Wed, 09 Dec 2026 17:52:29 UTC for commit [90b8ac0][0]._
 | golang.org/x/exp                                                            | v0.0.0-20261113113407-e3970619a1a4    | v0.0.0-20261206190424-7640f1e0f9bf | false  | true             |
 | golang.org/x/exp/typeparams                                                 | v0.0.0-20231108232855-2478ac86f678    | v0.0.0-20261206190424-7640f1e0f9bf | false  | true             |
 | golang.org/x/mod                                                            | v0.43.0                               | v0.44.0                            | false  | true             |
-| golang.org/x/net                                                            | v0.63.0                               | v0.64.0                            | true   | true             |
+| golang.org/x/net                                                            | v0.63.0                               | v0.65.0                            | true   | true             |
 | golang.org/x/oauth2                                                         | v0.37.0                               | v0.38.0                            | false  | true             |
 | golang.org/x/sync                                                           | v0.25.0                               |                                    | true   | true             |
 | golang.org/x/sys                                                            | v0.50.0                               | v0.51.0                            | true   | true             |
