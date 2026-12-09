@@ -5,6 +5,7 @@ package oci
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	cgroupsV1 "github.com/containerd/cgroups/stats/v1"
@@ -177,7 +178,12 @@ func metricsV2ToCgroupStats(ctx context.Context, m *cgroupsV2.Metrics) *stats.Cg
 					Usage: m.Memory.Usage,
 					Limit: m.Memory.UsageLimit,
 				},
+				// Match libcontainer: SwapUsage is mem+swap, SwapOnlyUsage is swap.
 				SwapUsage: cgroups.MemoryData{
+					Usage: m.Memory.Usage + m.Memory.SwapUsage,
+					Limit: combinedLimit(m.Memory.UsageLimit, m.Memory.SwapLimit),
+				},
+				SwapOnlyUsage: cgroups.MemoryData{
 					Usage: m.Memory.SwapUsage,
 					Limit: m.Memory.SwapLimit,
 				},
@@ -194,4 +200,13 @@ func metricsV2ToCgroupStats(ctx context.Context, m *cgroupsV2.Metrics) *stats.Cg
 		},
 		SystemNano: time.Now().UnixNano(),
 	}
+}
+
+// combinedLimit adds the memory and swap limits, keeping unlimited.
+func combinedLimit(memLimit, swapLimit uint64) uint64 {
+	if memLimit == math.MaxUint64 || swapLimit == math.MaxUint64 {
+		return math.MaxUint64
+	}
+
+	return memLimit + swapLimit
 }
