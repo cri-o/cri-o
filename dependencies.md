@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Thu, 10 Dec 2026 16:31:59 UTC for commit [9029c03][0]._
+_Generated on Thu, 10 Dec 2026 19:38:06 UTC for commit [cdc4a02][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/9029c0372995fb9d924d55256965c57213cf47bf
+[0]: https://github.com/cri-o/cri-o/commit/cdc4a02315c7cd08d1843166fb9e1f2e208d3b9c
 
 ## Outdated Dependencies
 
@@ -11,7 +11,7 @@ _Generated on Thu, 10 Dec 2026 16:31:59 UTC for commit [9029c03][0]._
 | github.com/checkpoint-restore/checkpointctl                                 | v1.6.0                             | v1.7.0                             | true   | true             |
 | github.com/containerd/containerd/api                                        | v1.10.0                            | v1.12.0                            | true   | true             |
 | github.com/containers/conmon                                                | v2.0.20+incompatible               | v2.2.1+incompatible                | true   | true             |
-| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261210142816-f3150848dd9a | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261210165937-465aa3238b4f | true   | true             |
 | github.com/moby/sys/mountinfo                                               | v0.7.4                             | v0.8.0                             | true   | true             |
 | github.com/onsi/ginkgo/v2                                                   | v2.35.0                            | v2.36.0                            | true   | true             |
 | github.com/onsi/gomega                                                      | v1.44.0                            | v1.45.0                            | true   | true             |
@@ -38,7 +38,7 @@ _Generated on Thu, 10 Dec 2026 16:31:59 UTC for commit [9029c03][0]._
 | capnproto.org/go/capnp/v3                                                   | v3.1.0-alpha.2                        |                                    | false  | true             |
 | cel.dev/expr                                                                | v0.25.3                               | v0.26.0                            | false  | true             |
 | chainguard.dev/go-grpc-kit                                                  | v0.17.17                              | v0.21.0                            | false  | true             |
-| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.47                            | false  | true             |
+| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.48                            | false  | true             |
 | cloud.google.com/go                                                         | v0.123.0                              |                                    | false  | true             |
 | cloud.google.com/go/accessapproval                                          | v1.8.8                                | v1.15.1                            | false  | true             |
 | cloud.google.com/go/accesscontextmanager                                    | v1.9.7                                | v1.17.1                            | false  | true             |
@@ -391,7 +391,7 @@ _Generated on Thu, 10 Dec 2026 16:31:59 UTC for commit [9029c03][0]._
 | github.com/jpillora/backoff                                                 | v1.0.0                                | v1.1.0                             | false  | true             |
 | github.com/json-iterator/go                                                 | v1.1.12                               |                                    | true   | true             |
 | github.com/julienschmidt/httprouter                                         | v1.3.0                                |                                    | false  | true             |
-| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261210142816-f3150848dd9a | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261210165937-465aa3238b4f | true   | true             |
 | github.com/kelseyhightower/envconfig                                        | v1.4.0                                |                                    | false  | true             |
 | github.com/keybase/go-keychain                                              | v0.0.1                                |                                    | false  | true             |
 | github.com/kisielk/errcheck                                                 | v1.5.0                                | v1.30.0                            | false  | true             |
