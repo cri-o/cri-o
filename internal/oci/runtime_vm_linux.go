@@ -151,11 +151,15 @@ func metricsV2ToCgroupStats(ctx context.Context, m *cgroupsV2.Metrics) *stats.Cg
 
 	// For cgroup v2, create the Stats map with the appropriate keys
 	memStats := map[string]uint64{
-		"inactive_file": m.Memory.InactiveFile,
-		"anon":          m.Memory.Anon,
-		"file_mapped":   m.Memory.FileMapped,
-		"pgfault":       m.Memory.Pgfault,
-		"pgmajfault":    m.Memory.Pgmajfault,
+		"inactive_file":  m.Memory.InactiveFile,
+		"anon":           m.Memory.Anon,
+		"file_mapped":    m.Memory.FileMapped,
+		"pgfault":        m.Memory.Pgfault,
+		"pgmajfault":     m.Memory.Pgmajfault,
+		"file_dirty":     m.Memory.FileDirty,
+		"file_writeback": m.Memory.FileWriteback,
+		"pgscan":         m.Memory.Pgscan,
+		"pgsteal":        m.Memory.Pgsteal,
 	}
 
 	return &stats.CgroupStats{
