@@ -443,3 +443,5 @@ replace (
 )
 
 replace github.com/go-jose/go-jose/v3 => github.com/openshift-sustaining/go-jose/v3 v3.0.3-sec.1
+
+replace github.com/klauspost/compress => github.com/openshift-sustaining/compress v1.17.6-sec.1
