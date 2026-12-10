@@ -324,8 +324,8 @@ github.com/moby/sys/capability v0.5.0 h1:Bm4oD9xGCtZguPnaoQy1/jvKTSwZHMvM0FrnxNY
 github.com/moby/sys/capability v0.5.0/go.mod h1:i+0cXvNSriGrL3C6sxnmlmGL5HVU0OdxocizXdC8A+g=
 github.com/moby/sys/devices v0.1.1 h1:BhY4BsFgUKIGVMgke3/CMrOCxy2RXUrl7SJwKh3VVV8=
 github.com/moby/sys/devices v0.1.1/go.mod h1:nIV6AO7t0DY2ObAm1GfL4AX9mBRqzxzHwGfvNCR9lfI=
-github.com/moby/sys/mountinfo v0.7.4 h1:49jPb1Qh0YvVaO1Co3VeYH0qYwyl+ifZI5trEb0KSdY=
-github.com/moby/sys/mountinfo v0.7.4/go.mod h1:dEJRr+H+hx0lNG0BE+Smz95u/FDzjJv4/RjA2I456Iw=
+github.com/moby/sys/mountinfo v0.8.0 h1:H3rzJuzuDYzxUQGOpEESXGXYQkVtifvY1djF196kGKA=
+github.com/moby/sys/mountinfo v0.8.0/go.mod h1:5BQWZsv4jjiz+PnFRoVCAWsBGaXcx6Fm6Zh18ZQV86w=
 github.com/moby/sys/sequential v0.6.0 h1:qrx7XFUd/5DxtqcoH1h438hF5TmOvzC/lspjy7zgvCU=
 github.com/moby/sys/sequential v0.6.0/go.mod h1:uyv8EUTrca5PnDsdMGXhZe6CCe8U/UiTWd+lL+7b/Ko=
 github.com/moby/sys/user v0.5.1 h1:IMM/21OvpU2icUZczWBwLMf8iBEx1bOoiCQqcy1eKu0=
