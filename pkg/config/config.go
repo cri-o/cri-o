@@ -367,6 +367,18 @@ type RuntimeHandler struct {
 	// seccompConfig is the seccomp configuration for the handler, nil if it
 	// has no seccomp profile of its own.
 	seccompConfig *seccomp.Config
+
+	// configuredMonitor holds the monitor_* values of the configuration,
+	// before the deprecated conmon, conmon_cgroup and conmon_env replace
+	// them. It is nil until the monitor fields get translated.
+	configuredMonitor *monitorFields
+}
+
+// monitorFields are the monitor_* options of a runtime handler.
+type monitorFields struct {
+	path   string
+	cgroup string
+	env    []string
 }
 
 type ExecCPUAffinityType string
@@ -1707,9 +1719,9 @@ func (c *RuntimeConfig) Validate(systemContext *types.SystemContext, onExecution
 	return nil
 }
 
-// runtimesMu guards the Runtimes and DefaultRuntime of a RuntimeConfig, which
-// a config reload replaces while CRI calls read them. It is not part of the
-// struct because the config gets copied by value.
+// runtimesMu guards the Runtimes, DefaultRuntime and conmonManager of a
+// RuntimeConfig, which a config reload replaces while CRI calls read them. It
+// is not part of the struct because the config gets copied by value.
 var runtimesMu sync.RWMutex
 
 // RuntimeHandlers returns the runtime handlers and the name of the default
@@ -1721,14 +1733,20 @@ func (c *RuntimeConfig) RuntimeHandlers() (runtimes Runtimes, defaultRuntime str
 	return c.Runtimes, c.DefaultRuntime
 }
 
-// setRuntimeHandlers replaces the runtime handlers and the name of the
-// default one together.
-func (c *RuntimeConfig) setRuntimeHandlers(runtimes Runtimes, defaultRuntime string) {
+// setRuntimeHandlers replaces the runtime handlers, the name of the default
+// one and the conmon manager, which the monitor field translation of the
+// handlers created, together.
+func (c *RuntimeConfig) setRuntimeHandlers(
+	runtimes Runtimes,
+	defaultRuntime string,
+	conmonManager *conmonmgr.ConmonManager,
+) {
 	runtimesMu.Lock()
 	defer runtimesMu.Unlock()
 
 	c.Runtimes = runtimes
 	c.DefaultRuntime = defaultRuntime
+	c.conmonManager = conmonManager
 }
 
 // ValidateDefaultRuntime ensures that the default runtime is set and valid.
@@ -1928,6 +1946,14 @@ func (c *RuntimeConfig) TranslateMonitorFieldsForHandler(
 	handler *RuntimeHandler,
 	onExecution bool,
 ) error {
+	if handler.configuredMonitor == nil {
+		handler.configuredMonitor = &monitorFields{
+			path:   handler.MonitorPath,
+			cgroup: handler.MonitorCgroup,
+			env:    slices.Clone(handler.MonitorEnv),
+		}
+	}
+
 	if c.ConmonCgroup != "" {
 		logrus.Debugf("Monitor cgroup %s is becoming %s", handler.MonitorCgroup, c.ConmonCgroup)
 		handler.MonitorCgroup = c.ConmonCgroup
@@ -1995,10 +2021,16 @@ func (c *RuntimeConfig) ValidateConmonPath(executable string, handler *RuntimeHa
 }
 
 func (c *RuntimeConfig) ConmonSupportsSync() bool {
+	runtimesMu.RLock()
+	defer runtimesMu.RUnlock()
+
 	return c.conmonManager.SupportsSync()
 }
 
 func (c *RuntimeConfig) ConmonSupportsLogGlobalSizeMax() bool {
+	runtimesMu.RLock()
+	defer runtimesMu.RUnlock()
+
 	return c.conmonManager.SupportsLogGlobalSizeMax()
 }
 
