@@ -86,9 +86,10 @@ func (f *fakeGraphDriver) ReadWriteDiskUsage(string) (*directory.DiskUsage, erro
 }
 
 type fakeParentServer struct {
-	runtime *oci.Runtime
-	cfg     *config.Config
-	store   cstorage.Store
+	runtime   *oci.Runtime
+	cfg       *config.Config
+	store     cstorage.Store
+	sandboxes map[string]*sandbox.Sandbox
 }
 
 func (f *fakeParentServer) Runtime() *oci.Runtime { return f.runtime }
@@ -99,9 +100,11 @@ func (f *fakeParentServer) Store() cstorage.Store {
 
 	return &fakeStore{}
 }
-func (f *fakeParentServer) ListSandboxes() []*sandbox.Sandbox  { return nil }
-func (f *fakeParentServer) GetSandbox(string) *sandbox.Sandbox { return nil }
-func (f *fakeParentServer) Config() *config.Config             { return f.cfg }
+func (f *fakeParentServer) ListSandboxes() []*sandbox.Sandbox { return nil }
+func (f *fakeParentServer) GetSandbox(id string) *sandbox.Sandbox {
+	return f.sandboxes[id]
+}
+func (f *fakeParentServer) Config() *config.Config { return f.cfg }
 
 func newTestSandbox(t *testing.T, id string) *sandbox.Sandbox {
 	t.Helper()
@@ -166,10 +169,17 @@ func newRunningContainer(t *testing.T, id, name string) *oci.Container {
 	return ctr
 }
 
-func newTestStatsServer(t *testing.T, rt *oci.Runtime, cfg *config.Config) *StatsServer {
+// newTestStatsServer returns a stats server whose parent server state holds
+// the given sandboxes.
+func newTestStatsServer(
+	t *testing.T,
+	rt *oci.Runtime,
+	cfg *config.Config,
+	sboxes ...*sandbox.Sandbox,
+) *StatsServer {
 	t.Helper()
 
-	return newTestStatsServerWithStore(t, rt, cfg, nil)
+	return newTestStatsServerWithStore(t, rt, cfg, nil, sboxes...)
 }
 
 func newTestStatsServerWithStore(
@@ -177,11 +187,22 @@ func newTestStatsServerWithStore(
 	rt *oci.Runtime,
 	cfg *config.Config,
 	store cstorage.Store,
+	sboxes ...*sandbox.Sandbox,
 ) *StatsServer {
 	t.Helper()
 
+	parent := &fakeParentServer{
+		runtime:   rt,
+		cfg:       cfg,
+		store:     store,
+		sandboxes: make(map[string]*sandbox.Sandbox, len(sboxes)),
+	}
+	for _, sb := range sboxes {
+		parent.sandboxes[sb.ID()] = sb
+	}
+
 	return &StatsServer{
-		parentServerIface: &fakeParentServer{runtime: rt, cfg: cfg, store: store},
+		parentServerIface: parent,
 		sboxStats:         make(map[string]*types.PodSandboxStats),
 		ctrStats:          make(map[string]*types.ContainerStats),
 		sboxMetrics:       make(map[string]*SandboxMetrics),
@@ -421,7 +442,7 @@ func TestUpdateSandboxCollectsDiskStatsWhenDiskMetricsEnabled(t *testing.T) {
 	sb := newTestSandbox(t, "sb-4")
 	sb.AddContainer(context.Background(), ctr)
 
-	ss := newTestStatsServer(t, rt, cfg)
+	ss := newTestStatsServer(t, rt, cfg, sb)
 	if result := ss.updateSandbox(sb); result == nil {
 		t.Fatal("updateSandbox returned nil")
 	}
@@ -538,7 +559,7 @@ func TestUpdateSandboxEmitsLastSeenWhenMetricsDisabled(t *testing.T) {
 	sb := newTestSandbox(t, "sb-1")
 	sb.AddContainer(context.Background(), ctr)
 
-	ss := newTestStatsServer(t, rt, testConfigWithMetrics(t))
+	ss := newTestStatsServer(t, rt, testConfigWithMetrics(t), sb)
 	ss.updateSandbox(sb)
 
 	sm := ss.sboxMetrics["sb-1"]
@@ -574,7 +595,7 @@ func TestUpdateSandboxGeneratesMetricsWhenEnabled(t *testing.T) {
 	sb := newTestSandbox(t, "sb-1")
 	sb.AddContainer(context.Background(), ctr)
 
-	ss := newTestStatsServer(t, rt, testConfigWithMetrics(t, config.CPUMetrics))
+	ss := newTestStatsServer(t, rt, testConfigWithMetrics(t, config.CPUMetrics), sb)
 	ss.updateSandbox(sb)
 
 	sm := ss.sboxMetrics["sb-1"]
@@ -636,5 +657,133 @@ func TestContainerMetricsFromContainerStatsNilSafety(t *testing.T) {
 				t.Fatal("expected non-nil container metrics")
 			}
 		})
+	}
+}
+
+// A stop holds the container's op lock for its whole grace period, collecting
+// the pod network metrics must not wait for it.
+func TestGenerateNetworkMetricsDoesNotWaitForContainerOperation(t *testing.T) {
+	cfg, err := config.DefaultConfig()
+	if err != nil {
+		t.Fatalf("DefaultConfig: %v", err)
+	}
+
+	ctr := newRunningContainer(t, "ctr-1", "test-container")
+	sb := newTestSandbox(t, "sb-1")
+	sb.AddContainer(context.Background(), ctr)
+
+	if err := sb.NetNsJoin("/proc/self/ns/net"); err != nil {
+		t.Fatalf("NetNsJoin: %v", err)
+	}
+
+	unlock := ctr.LockOp()
+	defer unlock()
+
+	ss := newTestStatsServer(t, oci.NewTestRuntime(), cfg)
+
+	done := make(chan struct{})
+
+	go func() {
+		// Joining the namespace needs privileges, so the result depends on the
+		// user running the test.
+		ss.GenerateNetworkMetrics(sb)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("GenerateNetworkMetrics waits for the container operation")
+	}
+}
+
+// A sandbox removal deletes the sandbox from the state before it drops its
+// stats entries. A collection which got the sandbox earlier must not add them
+// back afterwards.
+func TestUpdateSandboxDoesNotStoreRemovedSandbox(t *testing.T) {
+	rt := oci.NewTestRuntime()
+	ctr := newRunningContainer(t, "ctr-1", "test-container")
+
+	rt.SetRuntimeImpl("ctr-1", &fakeRuntimeImpl{
+		cgroupStats: &stats.CgroupStats{SystemNano: time.Now().UnixNano()},
+	})
+
+	sb := newTestSandbox(t, "sb-1")
+	sb.AddContainer(context.Background(), ctr)
+
+	ss := newTestStatsServer(t, rt, testConfigWithMetrics(t))
+
+	if result := ss.updateSandbox(sb); result == nil {
+		t.Fatal("updateSandbox returned nil")
+	}
+
+	if result := ss.updatePodSandboxMetrics(sb); result == nil {
+		t.Fatal("updatePodSandboxMetrics returned nil")
+	}
+
+	if _, ok := ss.sboxStats[sb.ID()]; ok {
+		t.Error("expected no stats entry for a removed sandbox")
+	}
+
+	if _, ok := ss.sboxMetrics[sb.ID()]; ok {
+		t.Error("expected no metrics entry for a removed sandbox")
+	}
+}
+
+// A container removal deletes the container from its sandbox before it drops
+// its stats entry, so a collection must not add it back afterwards.
+func TestUpdateContainerStatsDoesNotStoreRemovedContainer(t *testing.T) {
+	rt := oci.NewTestRuntime()
+	ctr := newRunningContainer(t, "ctr-1", "test-container")
+
+	rt.SetRuntimeImpl("ctr-1", &fakeRuntimeImpl{
+		cgroupStats: &stats.CgroupStats{SystemNano: time.Now().UnixNano()},
+	})
+
+	sb := newTestSandbox(t, "sb-1")
+	ss := newTestStatsServer(t, rt, testConfigWithMetrics(t), sb)
+
+	if result := ss.updateContainerStats(ctr, sb); result == nil {
+		t.Fatal("updateContainerStats returned nil")
+	}
+
+	if _, ok := ss.ctrStats[ctr.ID()]; ok {
+		t.Error("expected no stats entry for a removed container")
+	}
+
+	sb.AddContainer(context.Background(), ctr)
+
+	if result := ss.updateContainerStats(ctr, sb); result == nil {
+		t.Fatal("updateContainerStats returned nil")
+	}
+
+	if _, ok := ss.ctrStats[ctr.ID()]; !ok {
+		t.Error("expected a stats entry for a container in its sandbox")
+	}
+}
+
+// The name of a container is released before its removal, so a new container
+// with the same name can be in the sandbox already. The removed container must
+// not get its stats entry back because of it.
+func TestUpdateContainerStatsDoesNotStoreContainerReplacedByName(t *testing.T) {
+	rt := oci.NewTestRuntime()
+	removed := newRunningContainer(t, "ctr-1", "test-container")
+	replacement := newRunningContainer(t, "ctr-2", "test-container")
+
+	rt.SetRuntimeImpl("ctr-1", &fakeRuntimeImpl{
+		cgroupStats: &stats.CgroupStats{SystemNano: time.Now().UnixNano()},
+	})
+
+	sb := newTestSandbox(t, "sb-1")
+	sb.AddContainer(context.Background(), replacement)
+
+	ss := newTestStatsServer(t, rt, testConfigWithMetrics(t), sb)
+
+	if result := ss.updateContainerStats(removed, sb); result == nil {
+		t.Fatal("updateContainerStats returned nil")
+	}
+
+	if _, ok := ss.ctrStats[removed.ID()]; ok {
+		t.Error("expected no stats entry for a container replaced by name")
 	}
 }
