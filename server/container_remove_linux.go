@@ -9,7 +9,7 @@ import (
 )
 
 func (s *Server) removeSeccompNotifier(ctx context.Context, c *oci.Container) {
-	if notifier, ok := s.seccompNotifiers.Load(c.ID()); ok {
+	if notifier, ok := s.seccompNotifiers.LoadAndDelete(c.ID()); ok {
 		n, ok := notifier.(*seccomp.Notifier)
 		if ok {
 			if err := n.Close(); err != nil {

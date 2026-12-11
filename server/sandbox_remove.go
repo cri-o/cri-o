@@ -60,7 +60,7 @@ func (s *Server) removePodSandbox(ctx context.Context, sb *sandbox.Sandbox) erro
 
 	// Delete all the containers in the sandbox
 	for _, c := range containers {
-		if err := s.removeContainerInPod(ctx, sb, c); err != nil {
+		if err := s.removeContainerInPod(ctx, sb, c, stopTimeoutFromContext(ctx)); err != nil {
 			return err
 		}
 	}
@@ -71,7 +71,9 @@ func (s *Server) removePodSandbox(ctx context.Context, sb *sandbox.Sandbox) erro
 
 	s.removeInfraContainer(ctx, sb.InfraContainer())
 
-	if err := s.removeContainerInPod(ctx, sb, sb.InfraContainer()); err != nil {
+	if err := s.removeContainerInPod(
+		ctx, sb, sb.InfraContainer(), stopTimeoutFromContext(ctx),
+	); err != nil {
 		return err
 	}
 

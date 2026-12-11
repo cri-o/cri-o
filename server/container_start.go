@@ -91,10 +91,6 @@ func (s *Server) StartContainer(
 
 	hooks := s.hooksRetriever.Get(ctx, sandbox.RuntimeHandler(), sandbox.Annotations())
 
-	if err := s.nri.startContainer(ctx, sandbox, c); err != nil {
-		log.Warnf(ctx, "NRI start failed for container %q: %v", c.ID(), err)
-	}
-
 	defer func() {
 		// if the call to StartContainer fails below we still want to fill
 		// some fields of a container status. In particular, we're going to
@@ -113,8 +109,14 @@ func (s *Server) StartContainer(
 				log.Warnf(ctx, "NRI stop failed for container %q: %v", c.ID(), err)
 			}
 
-			if err := s.removeContainerInPod(ctx, sandbox, c); err != nil {
+			// The start failed, so kill the container right away instead of
+			// waiting for a graceful stop until the request times out.
+			if err := s.removeContainerInPod(ctx, sandbox, c, 0); err != nil {
 				log.Warnf(ctx, "Failed to delete container in runtime %s: %v", c.ID(), err)
+			} else {
+				// RemoveContainer will not find the container any more,
+				// so close its seccomp notifier here.
+				s.removeSeccompNotifier(ctx, c)
 			}
 		}
 
@@ -127,6 +129,12 @@ func (s *Server) StartContainer(
 		if err := hooks.PreStart(ctx, c, sandbox); err != nil {
 			return nil, fmt.Errorf("failed to run pre-start hook for container %q: %w", c.ID(), err)
 		}
+	}
+
+	// After PreStart, so the cleanup above never runs PreStop for a
+	// container whose PreStart did not run.
+	if err := s.nri.startContainer(ctx, sandbox, c); err != nil {
+		return nil, fmt.Errorf("NRI start failed for container %q: %w", c.ID(), err)
 	}
 
 	if err := s.ContainerServer.Runtime().StartContainer(ctx, c); err != nil {
