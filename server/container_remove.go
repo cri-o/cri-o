@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"go.podman.io/storage"
 	"go.podman.io/storage/pkg/truncindex"
@@ -118,7 +119,11 @@ func (s *Server) removeContainerInPod(
 	s.ReleaseContainerName(ctx, c.Name())
 	s.removeContainer(ctx, c)
 
-	if err := s.ContainerServer.CtrIDIndex().Delete(c.ID()); err != nil {
+	// Tolerate an already removed ID: a previous RemovePodSandbox attempt may
+	// have removed the infra container before failing in a later step, and
+	// the retry has to be able to get past this point.
+	if err := s.ContainerServer.CtrIDIndex().Delete(c.ID()); err != nil &&
+		!strings.Contains(err.Error(), noSuchID) {
 		return fmt.Errorf(
 			"failed to delete container %s in pod sandbox %s from index: %w",
 			c.Name(),
