@@ -946,7 +946,7 @@ func (r *runtimeOCI) StopContainer(ctx context.Context, c *Container, timeout in
 
 	// The initial container process either doesn't exist, or isn't ours.
 	if err := c.Living(); err != nil {
-		c.state.Finished = time.Now()
+		c.setFinishedIfUnset()
 
 		return nil
 	}
@@ -966,9 +966,11 @@ func (r *runtimeOCI) StopContainer(ctx context.Context, c *Container, timeout in
 		)
 	}
 
-	c.WaitOnStopTimeout(ctx, timeout)
-
-	return nil
+	// A cancelled or expired request does not mean the container stopped.
+	// Report that to the caller instead of returning success: post-stop
+	// cleanup on a still-running container blocks unrelated lifecycle
+	// operations behind shared locks while it waits for the stop loop.
+	return c.WaitOnStopTimeout(ctx, timeout)
 }
 
 func (r *runtimeOCI) StopLoopForContainer(ctx context.Context, c *Container, bm kwait.BackoffManager) {
@@ -987,7 +989,7 @@ func (r *runtimeOCI) StopLoopForContainer(ctx context.Context, c *Container, bm 
 		// Kill the exec PIDs after the main container to avoid pod lifecycle regressions:
 		// Ref: https://github.com/kubernetes/kubernetes/issues/124743
 		c.KillExecPIDs()
-		c.state.Finished = time.Now()
+		c.setFinishedIfUnset()
 		c.opLock.Unlock()
 		c.SetAsDoneStopping()
 	}()
@@ -1003,7 +1005,7 @@ func (r *runtimeOCI) StopLoopForContainer(ctx context.Context, c *Container, bm 
 		if err := c.Living(); err != nil {
 			// The initial container process either doesn't exist, or isn't ours.
 			// Set state accordingly.
-			c.state.Finished = time.Now()
+			c.setFinishedIfUnset()
 
 			return
 		}
