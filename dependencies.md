@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Thu, 10 Dec 2026 22:08:00 UTC for commit [1c9b387][0]._
+_Generated on Fri, 11 Dec 2026 04:16:27 UTC for commit [35f6c71][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/1c9b38797ac354ffce8ab764b94f2116fe612d69
+[0]: https://github.com/cri-o/cri-o/commit/35f6c71d36ebc854efb68784a17d3aa87d8babcf
 
 ## Outdated Dependencies
 
@@ -36,9 +36,9 @@ _Generated on Thu, 10 Dec 2026 22:08:00 UTC for commit [1c9b387][0]._
 |                                   MODULE                                    |                VERSION                |            NEW VERSION             | DIRECT | VALID TIMESTAMPS |
 |-----------------------------------------------------------------------------|---------------------------------------|------------------------------------|--------|------------------|
 | capnproto.org/go/capnp/v3                                                   | v3.1.0-alpha.2                        |                                    | false  | true             |
-| cel.dev/expr                                                                | v0.25.3                               | v0.26.0                            | false  | true             |
+| cel.dev/expr                                                                | v0.25.3                               | v0.27.0                            | false  | true             |
 | chainguard.dev/go-grpc-kit                                                  | v0.17.17                              | v0.21.0                            | false  | true             |
-| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.50                            | false  | true             |
+| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.54                            | false  | true             |
 | cloud.google.com/go                                                         | v0.123.0                              |                                    | false  | true             |
 | cloud.google.com/go/accessapproval                                          | v1.8.8                                | v1.15.1                            | false  | true             |
 | cloud.google.com/go/accesscontextmanager                                    | v1.9.7                                | v1.17.1                            | false  | true             |
@@ -352,7 +352,7 @@ _Generated on Thu, 10 Dec 2026 22:08:00 UTC for commit [1c9b387][0]._
 | github.com/google/go-intervals                                              | v0.0.2                                |                                    | false  | true             |
 | github.com/google/gofuzz                                                    | v1.2.0                                |                                    | false  | true             |
 | github.com/google/nftables                                                  | v0.3.0                                |                                    | false  | true             |
-| github.com/google/pprof                                                     | v0.0.0-20261111200114-fac431ef4d26    | v0.0.0-20261207092506-5fc685c84086 | false  | true             |
+| github.com/google/pprof                                                     | v0.0.0-20261111200114-fac431ef4d26    | v0.0.0-20261211003111-86669d442c0a | false  | true             |
 | github.com/google/renameio                                                  | v1.0.1                                |                                    | true   | true             |
 | github.com/google/s2a-go                                                    | v0.1.9                                | v0.1.11                            | false  | true             |
 | github.com/google/uuid                                                      | v1.6.0                                |                                    | true   | true             |
@@ -441,7 +441,7 @@ _Generated on Thu, 10 Dec 2026 22:08:00 UTC for commit [1c9b387][0]._
 | github.com/moby/sys/capability                                              | v0.5.0                                |                                    | true   | true             |
 | github.com/moby/sys/devices                                                 | v0.1.1                                |                                    | true   | true             |
 | github.com/moby/sys/mountinfo                                               | v0.7.4                                | v0.8.0                             | true   | true             |
-| github.com/moby/sys/sequential                                              | v0.6.0                                | v0.7.0                             | false  | true             |
+| github.com/moby/sys/sequential                                              | v0.6.0                                | v0.8.0                             | false  | true             |
 | github.com/moby/sys/signal                                                  | v0.7.0                                | v0.7.1                             | false  | true             |
 | github.com/moby/sys/symlink                                                 | v0.2.0                                | v0.3.1                             | false  | true             |
 | github.com/moby/sys/user                                                    | v0.5.1                                |                                    | true   | true             |
