@@ -5,7 +5,9 @@ package oci
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	cgroupsV1 "github.com/containerd/cgroups/stats/v1"
@@ -54,11 +56,11 @@ func (r *runtimeVM) CgroupStats(
 
 	m, ok := statsData.(*cgroupsV1.Metrics)
 	if ok {
-		return metricsV1ToCgroupStats(ctx, m), nil
+		return metricsV1ToCgroupStats(ctx, m)
 	} else {
 		m, ok := statsData.(*cgroupsV2.Metrics)
 		if ok {
-			return metricsV2ToCgroupStats(ctx, m), nil
+			return metricsV2ToCgroupStats(ctx, m)
 		} else {
 			return nil, errors.New("unknown stats type")
 		}
@@ -73,16 +75,95 @@ func (r *runtimeVM) DiskStats(
 	return &stats.DiskStats{}, nil
 }
 
-func metricsV1ToCgroupStats(ctx context.Context, m *cgroupsV1.Metrics) *stats.CgroupStats {
-	_ = ctx // unused but kept for consistency with V2 function
+// metricsV1ToCgroupStats converts cgroups v1 metrics returned by a VM runtime
+// into the stats consumed by CRI-O.
+//
+// The metrics come from a runtime process over RPC, so any optional sub-struct
+// may be missing. Memory, its usage, CPU and its usage are required because the
+// CRI response is derived from them; a missing required section is reported as
+// an error so the caller can skip the container. Every other section is
+// optional and is reported as its zero value.
+func metricsV1ToCgroupStats(ctx context.Context, m *cgroupsV1.Metrics) (*stats.CgroupStats, error) {
+	if m == nil {
+		return nil, errors.New("vm runtime returned empty cgroups v1 stats")
+	}
+
+	if m.Memory == nil {
+		return nil, errors.New("vm runtime cgroups v1 stats are missing memory")
+	}
+
+	if m.Memory.Usage == nil {
+		return nil, errors.New("vm runtime cgroups v1 stats are missing memory usage")
+	}
+
+	if m.CPU == nil {
+		return nil, errors.New("vm runtime cgroups v1 stats are missing cpu")
+	}
+
+	if m.CPU.Usage == nil {
+		return nil, errors.New("vm runtime cgroups v1 stats are missing cpu usage")
+	}
+
+	var missing []string
 
 	hugetlbStats := map[string]cgroups.HugetlbStats{}
-	for _, hugetlb := range m.Hugetlb {
+
+	for i, hugetlb := range m.Hugetlb {
+		if hugetlb == nil {
+			missing = append(missing, fmt.Sprintf("hugetlb[%d]", i))
+
+			continue
+		}
+
 		hugetlbStats[hugetlb.Pagesize] = cgroups.HugetlbStats{
 			Usage:    hugetlb.Usage,
 			MaxUsage: hugetlb.Max,
 		}
 	}
+
+	cpuStats := cgroups.CpuStats{
+		CpuUsage: cgroups.CpuUsage{
+			TotalUsage:        m.CPU.Usage.Total,
+			PercpuUsage:       m.CPU.Usage.PerCPU,
+			UsageInKernelmode: m.CPU.Usage.Kernel,
+			UsageInUsermode:   m.CPU.Usage.User,
+		},
+	}
+
+	if m.CPU.Throttling == nil {
+		missing = append(missing, "cpu.throttling")
+	} else {
+		cpuStats.ThrottlingData = cgroups.ThrottlingData{
+			Periods:          m.CPU.Throttling.Periods,
+			ThrottledPeriods: m.CPU.Throttling.ThrottledPeriods,
+			ThrottledTime:    m.CPU.Throttling.ThrottledTime,
+		}
+	}
+
+	if m.Memory.Swap == nil {
+		missing = append(missing, "memory.swap")
+	}
+
+	if m.Memory.Kernel == nil {
+		missing = append(missing, "memory.kernel")
+	}
+
+	if m.Memory.KernelTCP == nil {
+		missing = append(missing, "memory.kernel_tcp")
+	}
+
+	pidsStats := cgroups.PidsStats{}
+
+	if m.Pids == nil {
+		missing = append(missing, "pids")
+	} else {
+		pidsStats = cgroups.PidsStats{
+			Current: m.Pids.Current,
+			Limit:   m.Pids.Limit,
+		}
+	}
+
+	logMissingOptionalSections(ctx, missing)
 
 	memStats := map[string]uint64{
 		"total_inactive_file": m.Memory.TotalInactiveFile,
@@ -93,19 +174,7 @@ func metricsV1ToCgroupStats(ctx context.Context, m *cgroupsV1.Metrics) *stats.Cg
 
 	return &stats.CgroupStats{
 		Stats: cgroups.Stats{
-			CpuStats: cgroups.CpuStats{
-				CpuUsage: cgroups.CpuUsage{
-					TotalUsage:        m.CPU.Usage.Total,
-					PercpuUsage:       m.CPU.Usage.PerCPU,
-					UsageInKernelmode: m.CPU.Usage.Kernel,
-					UsageInUsermode:   m.CPU.Usage.User,
-				},
-				ThrottlingData: cgroups.ThrottlingData{
-					Periods:          m.CPU.Throttling.Periods,
-					ThrottledPeriods: m.CPU.Throttling.ThrottledPeriods,
-					ThrottledTime:    m.CPU.Throttling.ThrottledTime,
-				},
-			},
+			CpuStats: cpuStats,
 			MemoryStats: cgroups.MemoryStats{
 				Cache: m.Memory.Cache,
 				Usage: cgroups.MemoryData{
@@ -114,40 +183,73 @@ func metricsV1ToCgroupStats(ctx context.Context, m *cgroupsV1.Metrics) *stats.Cg
 					Failcnt:  m.Memory.Usage.Failcnt,
 					Limit:    m.Memory.Usage.Limit,
 				},
-				SwapUsage: cgroups.MemoryData{
-					Usage:    m.Memory.Swap.Usage,
-					MaxUsage: m.Memory.Swap.Max,
-					Failcnt:  m.Memory.Swap.Failcnt,
-					Limit:    m.Memory.Swap.Limit,
-				},
-				KernelUsage: cgroups.MemoryData{
-					Usage: m.Memory.Kernel.Usage,
-				},
-				KernelTCPUsage: cgroups.MemoryData{
-					Usage: m.Memory.KernelTCP.Usage,
-				},
-				Stats: memStats,
+				SwapUsage:      v1MemoryData(m.Memory.Swap),
+				KernelUsage:    v1MemoryUsage(m.Memory.Kernel),
+				KernelTCPUsage: v1MemoryUsage(m.Memory.KernelTCP),
+				Stats:          memStats,
 			},
-			PidsStats: cgroups.PidsStats{
-				Current: m.Pids.Current,
-				Limit:   m.Pids.Limit,
-			},
+			PidsStats:    pidsStats,
 			HugetlbStats: hugetlbStats,
 		},
 		SystemNano: time.Now().UnixNano(),
-	}
+	}, nil
 }
 
-func metricsV2ToCgroupStats(ctx context.Context, m *cgroupsV2.Metrics) *stats.CgroupStats {
-	_ = ctx // unused but kept for interface consistency
+func metricsV2ToCgroupStats(ctx context.Context, m *cgroupsV2.Metrics) (*stats.CgroupStats, error) {
+	if m == nil {
+		return nil, errors.New("vm runtime returned empty cgroups v2 stats")
+	}
+
+	if m.Memory == nil {
+		return nil, errors.New("vm runtime cgroups v2 stats are missing memory")
+	}
+
+	if m.CPU == nil {
+		return nil, errors.New("vm runtime cgroups v2 stats are missing cpu")
+	}
+
+	var missing []string
 
 	hugetlbStats := map[string]cgroups.HugetlbStats{}
-	for _, hugetlb := range m.Hugetlb {
+
+	for i, hugetlb := range m.Hugetlb {
+		if hugetlb == nil {
+			missing = append(missing, fmt.Sprintf("hugetlb[%d]", i))
+
+			continue
+		}
+
 		hugetlbStats[hugetlb.Pagesize] = cgroups.HugetlbStats{
 			Usage:    hugetlb.Current,
 			MaxUsage: hugetlb.Max,
 		}
 	}
+
+	cpuStats := cgroups.CpuStats{
+		CpuUsage: cgroups.CpuUsage{
+			TotalUsage:        m.CPU.UsageUsec * 1000,
+			UsageInKernelmode: m.CPU.SystemUsec * 1000,
+			UsageInUsermode:   m.CPU.UserUsec * 1000,
+		},
+		ThrottlingData: cgroups.ThrottlingData{
+			Periods:          m.CPU.NrPeriods,
+			ThrottledPeriods: m.CPU.NrThrottled,
+			ThrottledTime:    m.CPU.ThrottledUsec * 1000,
+		},
+	}
+
+	pidsStats := cgroups.PidsStats{}
+
+	if m.Pids == nil {
+		missing = append(missing, "pids")
+	} else {
+		pidsStats = cgroups.PidsStats{
+			Current: m.Pids.Current,
+			Limit:   m.Pids.Limit,
+		}
+	}
+
+	logMissingOptionalSections(ctx, missing)
 
 	// For cgroup v2, create the Stats map with the appropriate keys
 	memStats := map[string]uint64{
@@ -160,18 +262,7 @@ func metricsV2ToCgroupStats(ctx context.Context, m *cgroupsV2.Metrics) *stats.Cg
 
 	return &stats.CgroupStats{
 		Stats: cgroups.Stats{
-			CpuStats: cgroups.CpuStats{
-				CpuUsage: cgroups.CpuUsage{
-					TotalUsage:        m.CPU.UsageUsec * 1000,
-					UsageInKernelmode: m.CPU.SystemUsec * 1000,
-					UsageInUsermode:   m.CPU.UserUsec * 1000,
-				},
-				ThrottlingData: cgroups.ThrottlingData{
-					Periods:          m.CPU.NrPeriods,
-					ThrottledPeriods: m.CPU.NrThrottled,
-					ThrottledTime:    m.CPU.ThrottledUsec * 1000,
-				},
-			},
+			CpuStats: cpuStats,
 			MemoryStats: cgroups.MemoryStats{
 				Cache: m.Memory.File,
 				Usage: cgroups.MemoryData{
@@ -192,13 +283,25 @@ func metricsV2ToCgroupStats(ctx context.Context, m *cgroupsV2.Metrics) *stats.Cg
 				},
 				Stats: memStats,
 			},
-			PidsStats: cgroups.PidsStats{
-				Current: m.Pids.Current,
-				Limit:   m.Pids.Limit,
-			},
+			PidsStats:    pidsStats,
 			HugetlbStats: hugetlbStats,
 		},
 		SystemNano: time.Now().UnixNano(),
+	}, nil
+}
+
+// v1MemoryData maps a cgroups v1 memory entry to cgroups.MemoryData,
+// treating a missing entry as zero.
+func v1MemoryData(entry *cgroupsV1.MemoryEntry) cgroups.MemoryData {
+	if entry == nil {
+		return cgroups.MemoryData{}
+	}
+
+	return cgroups.MemoryData{
+		Usage:    entry.Usage,
+		MaxUsage: entry.Max,
+		Failcnt:  entry.Failcnt,
+		Limit:    entry.Limit,
 	}
 }
 
@@ -209,4 +312,29 @@ func combinedLimit(memLimit, swapLimit uint64) uint64 {
 	}
 
 	return memLimit + swapLimit
+}
+
+// v1MemoryUsage maps a cgroups v1 memory entry to the usage-only
+// cgroups.MemoryData that the kernel and kernel TCP sections use.
+func v1MemoryUsage(entry *cgroupsV1.MemoryEntry) cgroups.MemoryData {
+	if entry == nil {
+		return cgroups.MemoryData{}
+	}
+
+	return cgroups.MemoryData{Usage: entry.Usage}
+}
+
+// logMissingOptionalSections records optional sections a VM runtime left out,
+// so a broken payload can still be diagnosed. They are zero-filled in the
+// response.
+func logMissingOptionalSections(ctx context.Context, missing []string) {
+	if len(missing) == 0 {
+		return
+	}
+
+	log.Debugf(
+		ctx,
+		"VM runtime stats are missing optional sections: %s",
+		strings.Join(missing, ", "),
+	)
 }
