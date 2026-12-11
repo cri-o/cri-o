@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -936,6 +937,39 @@ var _ = t.Describe("ContainerServer", func() {
 			// Then
 			Expect(hasSandbox).To(BeFalse())
 			Expect(hasContainer).To(BeTrue())
+		})
+
+		It("should not block AddSandbox while waiting for the stats server", func() {
+			// Given
+			Expect(sut.AddSandbox(ctx, mySandbox)).To(Succeed())
+
+			unlockStats := sync.OnceFunc(sut.LockStats())
+			defer unlockStats()
+
+			removed := make(chan error, 1)
+
+			go func() {
+				removed <- sut.RemoveSandbox(ctx, mySandbox.ID())
+			}()
+
+			Eventually(func() bool {
+				return sut.HasSandbox(mySandbox.ID())
+			}).Should(BeFalse())
+			Consistently(removed, 100*time.Millisecond).ShouldNot(Receive())
+
+			// When
+			added := make(chan error, 1)
+
+			go func() {
+				added <- sut.AddSandbox(ctx, mySandbox)
+			}()
+
+			// Then
+			Eventually(added).Should(Receive(BeNil()))
+			Expect(removed).NotTo(Receive())
+
+			unlockStats()
+			Eventually(removed).Should(Receive(BeNil()))
 		})
 
 		It("should fail to remove sandbox when not available", func() {

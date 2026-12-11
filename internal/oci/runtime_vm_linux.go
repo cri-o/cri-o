@@ -18,7 +18,6 @@ import (
 
 	"github.com/cri-o/cri-o/internal/lib/stats"
 	"github.com/cri-o/cri-o/internal/log"
-	"github.com/cri-o/cri-o/utils/errdefs"
 )
 
 // CgroupStats provides cgroup statistics of a container.
@@ -30,15 +29,22 @@ func (r *runtimeVM) CgroupStats(
 	log.Debugf(ctx, "RuntimeVM.CgroupStats() start")
 	defer log.Debugf(ctx, "RuntimeVM.CgroupStats() end")
 
-	// Lock the container with a shared lock
-	c.opLock.RLock()
-	defer c.opLock.RUnlock()
+	// Do not take opLock: a stop holds it for its whole grace period, which
+	// would stall the stats collection of every container on the node. The
+	// shim serves concurrent requests, so only the client needs to be read
+	// under the runtime lock. The caller holds the stats server lock, so a
+	// slow shim must not hold the call open for long either.
+	r.Lock()
+	taskService := r.task
+	r.Unlock()
 
-	resp, err := r.task.Stats(r.ctx, &task.StatsRequest{
-		ID: c.ID(),
-	})
+	if taskService == nil {
+		return nil, fmt.Errorf("runtime shim of container %s is not connected", c.ID())
+	}
+
+	resp, err := r.shimStats(ctx, taskService, c.ID())
 	if err != nil {
-		return nil, errdefs.FromGRPC(err)
+		return nil, err
 	}
 
 	if resp == nil {
@@ -337,4 +343,50 @@ func logMissingOptionalSections(ctx context.Context, missing []string) {
 		"VM runtime stats are missing optional sections: %s",
 		strings.Join(missing, ", "),
 	)
+}
+
+// shimStats asks the shim for the stats of the container and returns once the
+// shim answers or shimStatsTimeout passes. The ttrpc client writes a request
+// before it looks at the context, so a shim which stops reading can block the
+// RPC beyond its deadline. The RPC therefore runs in its own goroutine, and
+// only one at a time, so that a stuck shim does not pile up goroutines.
+func (r *runtimeVM) shimStats(
+	ctx context.Context, taskService task.TaskService, id string,
+) (*task.StatsResponse, error) {
+	if !r.statsInFlight.CompareAndSwap(false, true) {
+		return nil, fmt.Errorf(
+			"previous stats request to the runtime shim of container %s has not returned yet", id,
+		)
+	}
+
+	statsCtx, statsCancel := shimStatsContext(ctx)
+	defer statsCancel()
+
+	type statsResult struct {
+		resp *task.StatsResponse
+		err  error
+	}
+
+	done := make(chan statsResult, 1)
+
+	go func() {
+		resp, err := taskService.Stats(statsCtx, &task.StatsRequest{ID: id})
+
+		// Before the result, so that a following call does not see the
+		// returned RPC as still in flight.
+		r.statsInFlight.Store(false)
+
+		done <- statsResult{resp, err}
+	}()
+
+	select {
+	case res := <-done:
+		return res.resp, shimRPCError(res.err)
+	case <-statsCtx.Done():
+		return nil, fmt.Errorf(
+			"stats request to the runtime shim of container %s: %w",
+			id,
+			statsCtx.Err(),
+		)
+	}
 }

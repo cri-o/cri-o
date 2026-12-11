@@ -116,8 +116,10 @@ func (ss *StatsServer) updateSandbox(sb *sandbox.Sandbox) *types.PodSandboxStats
 		updateUsageNanoCores(old.GetLinux().GetCpu(), sandboxStats.GetLinux().GetCpu())
 	}
 
-	ss.sboxStats[sb.ID()] = sandboxStats
-	ss.sboxMetrics[sb.ID()] = sandboxMetrics
+	if ss.sandboxInState(sb) {
+		ss.sboxStats[sb.ID()] = sandboxStats
+		ss.sboxMetrics[sb.ID()] = sandboxMetrics
+	}
 
 	return sandboxStats
 }
@@ -151,9 +153,23 @@ func (ss *StatsServer) updateContainerStats(
 		updateUsageNanoCores(oldcStats.GetCpu(), cStats.GetCpu())
 	}
 
-	ss.ctrStats[c.ID()] = cStats
+	// The removal of a container deletes it from its sandbox before it drops
+	// its entry, see sandboxInState. Compare the container itself, because a
+	// new container can take over the name of one being removed.
+	if sb.GetContainer(ss.ctx, c.Name()) == c {
+		ss.ctrStats[c.ID()] = cStats
+	}
 
 	return cStats
+}
+
+// sandboxInState reports whether the sandbox is still in the server state.
+// The removal of a sandbox deletes it from the state before it drops its
+// entries, which waits for ss.mutex. Checking this with ss.mutex held before
+// storing an entry thus keeps a collection which got the sandbox earlier from
+// adding the entries back after their removal.
+func (ss *StatsServer) sandboxInState(sb *sandbox.Sandbox) bool {
+	return ss.GetSandbox(sb.ID()) != nil
 }
 
 // populateNetworkUsage gathers information about the network from within the sandbox's network namespace.
@@ -239,7 +255,10 @@ func (ss *StatsServer) updatePodSandboxMetrics(sb *sandbox.Sandbox) *SandboxMetr
 	}
 
 	sm.metric.ContainerMetrics = containerMetrics
-	ss.sboxMetrics[sb.ID()] = sm
+
+	if ss.sandboxInState(sb) {
+		ss.sboxMetrics[sb.ID()] = sm
+	}
 
 	return sm
 }

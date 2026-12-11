@@ -219,7 +219,14 @@ func nsJoin(
 // nsPath returns the path to a namespace of the sandbox.
 // If the sandbox uses the host namespace, nil is returned.
 func (s *Sandbox) nsPath(ns nsmgr.Namespace, nsType nsmgr.NSType) string {
-	return nsPathGivenInfraPid(ns, nsType, infraPid(s.InfraContainer()))
+	// A pinned namespace needs no infra PID. Do not get one anyway, because
+	// that waits for the infra container's op lock, for example in the stats
+	// collection.
+	if ns != nil {
+		return ns.Path()
+	}
+
+	return nsPathGivenInfraPid(nil, nsType, infraPid(s.InfraContainer()))
 }
 
 // infraPid returns the pid of the passed in infra container
