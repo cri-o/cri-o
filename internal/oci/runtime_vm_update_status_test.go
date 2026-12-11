@@ -29,6 +29,7 @@ type fakeTaskService struct {
 
 	killErr        error
 	killCtx        context.Context
+	killCtxErr     error
 	deleteErr      error
 	deleteBlock    bool
 	shutdownErr    error
@@ -42,6 +43,9 @@ type fakeTaskService struct {
 	startErr       error
 	waitResp       *task.WaitResponse
 	waitErr        error
+	// waitBlock blocks Wait until it gets closed, like a container which
+	// does not terminate.
+	waitBlock chan struct{}
 }
 
 func (f *fakeTaskService) Start(
@@ -53,11 +57,16 @@ func (f *fakeTaskService) Start(
 func (f *fakeTaskService) Wait(
 	_ context.Context, _ *task.WaitRequest,
 ) (*task.WaitResponse, error) {
+	if f.waitBlock != nil {
+		<-f.waitBlock
+	}
+
 	return f.waitResp, f.waitErr
 }
 
 func (f *fakeTaskService) Kill(ctx context.Context, _ *task.KillRequest) (*emptypb.Empty, error) {
 	f.killCtx = ctx
+	f.killCtxErr = ctx.Err()
 
 	return nil, f.killErr
 }
@@ -414,6 +423,59 @@ var _ = t.Describe("RuntimeVM StopContainer after restore", func() {
 		r := oci.NewRuntimeVM()
 		Expect(r.HasTask()).To(BeFalse())
 		Expect(r.StopContainer(context.Background(), c, 30)).To(Succeed())
+	})
+})
+
+var _ = t.Describe("RuntimeVM StopContainer", func() {
+	It("should stop within the deadline of the caller", func() {
+		// Given
+		c := newTestContainerWithBundle(GinkgoT().TempDir())
+		c.SetState(&oci.ContainerState{})
+		c.State().Status = oci.ContainerStateRunning
+
+		taskService := &fakeTaskService{waitBlock: make(chan struct{})}
+
+		DeferCleanup(func() { close(taskService.waitBlock) })
+
+		r := runtimeWithTaskService(&crioconfig.RuntimeHandler{}, c.ID(), taskService)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+
+		deadline, _ := ctx.Deadline()
+
+		// When
+		err := r.StopContainer(ctx, c, 30)
+
+		// Then
+		Expect(err).To(MatchError(context.DeadlineExceeded))
+		Expect(time.Now()).To(BeTemporally("<", deadline.Add(5*time.Second)))
+		Expect(string(c.State().Status)).To(Equal(oci.ContainerStateRunning))
+
+		killDeadline, ok := taskService.killCtx.Deadline()
+		Expect(ok).To(BeTrue())
+		Expect(killDeadline).To(Equal(deadline))
+	})
+
+	It("should not stop when the caller is canceled", func() {
+		// Given
+		c := newTestContainerWithBundle(GinkgoT().TempDir())
+		c.SetState(&oci.ContainerState{})
+		c.State().Status = oci.ContainerStateRunning
+
+		taskService := &fakeTaskService{}
+		r := runtimeWithTaskService(&crioconfig.RuntimeHandler{}, c.ID(), taskService)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		// When
+		err := r.StopContainer(ctx, c, 30)
+
+		// Then
+		Expect(err).ToNot(HaveOccurred())
+		Expect(string(c.State().Status)).To(Equal(oci.ContainerStateStopped))
+		Expect(taskService.killCtxErr).ToNot(HaveOccurred())
 	})
 })
 
