@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -72,6 +73,10 @@ type runtimeVM struct {
 	shimCleanup     *shimCleanupAttempt
 	shimUnreachable bool
 	deleting        bool
+
+	// statsInFlight is set while a stats RPC to the shim has not returned,
+	// which can outlast its context if writing the request blocks.
+	statsInFlight atomic.Bool
 }
 
 // shimCleanupAttempt tracks a cleanup after a dead shim, so that concurrent
@@ -100,6 +105,11 @@ const (
 	// which is connected but does not answer cannot hold the request open.
 	shimRPCTimeout = 30 * time.Second
 )
+
+// shimStatsTimeout bounds the stats RPC. The stats server lock is held during
+// it, so a slow shim must only cost its own sample and not stall the stats
+// collection of the whole node. It is a variable for the tests.
+var shimStatsTimeout = 5 * time.Second
 
 // errShimClosed reports that the connection to the runtime shim was closed.
 // This can be deliberate (a deletion) or evidence that the shim is gone, so
@@ -135,6 +145,12 @@ func shimRPCError(err error) error {
 // because the runtime's own context carries it.
 func shimRPCContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(namespaces.WithNamespace(ctx, namespaces.Default), shimRPCTimeout)
+}
+
+// shimStatsContext bounds a shim stats RPC, like shimRPCContext but with the
+// shorter shimStatsTimeout.
+func shimStatsContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(namespaces.WithNamespace(ctx, namespaces.Default), shimStatsTimeout)
 }
 
 // shimCleanupContext bounds a shim operation which has to survive a failed
@@ -456,9 +472,12 @@ func (r *runtimeVM) startRuntimeDaemon(ctx context.Context, c *Container) error 
 	options := ttrpc.WithOnClose(func() { conn.Close() })
 	cl := ttrpc.NewClient(conn, options)
 
-	// Update the runtime structure
+	// Update the runtime structure. CgroupStats reads the task without
+	// opLock, so write it under the runtime lock.
+	r.Lock()
 	r.client = cl
 	r.task = task.NewTaskClient(cl)
+	r.Unlock()
 
 	return nil
 }

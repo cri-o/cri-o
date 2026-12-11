@@ -39,9 +39,14 @@ type fakeTaskService struct {
 	stateErr       error
 	stateCtx       context.Context
 	stateBlock     bool
-	startErr       error
-	waitResp       *task.WaitResponse
-	waitErr        error
+	statsErr       error
+	statsCtx       context.Context
+	// statsBlock blocks Stats until it gets closed, regardless of the
+	// context, like a request write to a shim which stopped reading.
+	statsBlock chan struct{}
+	startErr   error
+	waitResp   *task.WaitResponse
+	waitErr    error
 }
 
 func (f *fakeTaskService) Start(
@@ -78,6 +83,18 @@ func (f *fakeTaskService) State(
 	}
 
 	return f.stateResp, nil
+}
+
+func (f *fakeTaskService) Stats(
+	ctx context.Context, _ *task.StatsRequest,
+) (*task.StatsResponse, error) {
+	f.statsCtx = ctx
+
+	if f.statsBlock != nil {
+		<-f.statsBlock
+	}
+
+	return nil, f.statsErr
 }
 
 func (f *fakeTaskService) Delete(

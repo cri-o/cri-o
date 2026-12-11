@@ -8,6 +8,7 @@ package oci
 import (
 	"context"
 	"syscall"
+	"time"
 
 	task "github.com/containerd/containerd/api/runtime/task/v2"
 	"github.com/containerd/ttrpc"
@@ -33,6 +34,14 @@ func (c *Container) SetStateAndSpoofPid(state *ContainerState) {
 	}
 
 	c.state = state
+}
+
+// LockOp takes the container's op lock, as a runtime operation like a stop
+// does, and returns the function releasing it.
+func (c *Container) LockOp() (unlock func()) {
+	c.opLock.Lock()
+
+	return c.opLock.Unlock
 }
 
 type RuntimeOCI struct {
@@ -107,6 +116,15 @@ func ShimDeleteArgs(id, bundlePath string, debug bool) []string {
 // CleanupAfterDeadShim runs the shim's delete command synchronously.
 func (r RuntimeVM) CleanupAfterDeadShim(ctx context.Context, c *Container) error {
 	return r.cleanupAfterDeadShim(ctx, c)
+}
+
+// SetShimStatsTimeout sets the timeout of shim stats RPCs and returns a
+// function to restore the previous one.
+func SetShimStatsTimeout(timeout time.Duration) (restore func()) {
+	previous := shimStatsTimeout
+	shimStatsTimeout = timeout
+
+	return func() { shimStatsTimeout = previous }
 }
 
 // SetTask sets the task service of the runtime.
