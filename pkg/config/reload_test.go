@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"maps"
@@ -11,6 +12,7 @@ import (
 	conmonrsClient "github.com/containers/conmon-rs/pkg/client"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/sirupsen/logrus"
 	"go.podman.io/common/pkg/apparmor"
 
 	"github.com/cri-o/cri-o/pkg/config"
@@ -798,6 +800,203 @@ var _ = t.Describe("Config", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(sut.Runtimes).To(HaveKey("new"))
 			Expect(sut.Runtimes["new"].RuntimePath).To(Equal(existingRuntimePath))
+		})
+
+		Context("with monitor fields", func() {
+			var newConfig *config.Config
+
+			// defaultMonitorCgroup is the monitor cgroup of a handler
+			// without one after the translation of the monitor fields.
+			defaultMonitorCgroup := func() string {
+				if sut.CgroupManager().IsSystemd() {
+					return "system.slice"
+				}
+
+				return ""
+			}
+
+			BeforeEach(func() {
+				// The fresh config puts a new fake conmon into $PATH, which
+				// the running config has to resolve as well.
+				newConfig = defaultConfig()
+
+				// Like RuntimeConfig.Validate on the start of the server.
+				Expect(sut.ValidateRuntimes()).To(Succeed())
+				Expect(sut.TranslateMonitorFields(true)).To(Succeed())
+				Expect(sut.Runtimes[config.DefaultRuntime].MonitorPath).NotTo(BeEmpty())
+				Expect(sut.ConmonSupportsSync()).To(BeTrue())
+			})
+
+			It("should keep the published runtimes if the reloaded config is unchanged", func() {
+				// Given
+				published := sut.Runtimes[config.DefaultRuntime]
+				monitorPath := published.MonitorPath
+				monitorCgroup := published.MonitorCgroup
+
+				// When
+				err := sut.ReloadRuntimes(newConfig)
+
+				// Then
+				Expect(err).ToNot(HaveOccurred())
+				Expect(sut.Runtimes[config.DefaultRuntime]).To(BeIdenticalTo(published))
+				Expect(published.MonitorPath).To(Equal(monitorPath))
+				Expect(published.MonitorCgroup).To(Equal(monitorCgroup))
+			})
+
+			It("should translate the monitor fields of changed runtimes", func() {
+				// Given
+				published := sut.Runtimes[config.DefaultRuntime]
+
+				// A conmon which does not support sync.
+				conmon := filepath.Join(t.MustTempDir("conmon"), "conmon")
+				Expect(os.WriteFile(
+					conmon, []byte("#!/bin/sh\necho 'conmon version 2.0.10'"), 0o755,
+				)).To(Succeed())
+
+				newConfig.Runtimes[config.DefaultRuntime].MonitorPath = conmon
+				newConfig.Runtimes[config.DefaultRuntime].MonitorCgroup = ""
+
+				// When
+				err := sut.ReloadRuntimes(newConfig)
+
+				// Then
+				Expect(err).ToNot(HaveOccurred())
+
+				handler := sut.Runtimes[config.DefaultRuntime]
+				Expect(handler).NotTo(BeIdenticalTo(published))
+				Expect(handler.MonitorPath).To(Equal(conmon))
+				Expect(handler.MonitorCgroup).To(Equal(defaultMonitorCgroup()))
+				Expect(sut.ConmonSupportsSync()).To(BeFalse())
+			})
+
+			It("should replace the conmon manager while CRI calls read it", func() {
+				// Given
+				conmon := filepath.Join(t.MustTempDir("conmon"), "conmon")
+				Expect(os.WriteFile(
+					conmon, []byte("#!/bin/sh\necho 'conmon version 2.0.10'"), 0o755,
+				)).To(Succeed())
+
+				newConfig.Runtimes[config.DefaultRuntime].MonitorPath = conmon
+
+				done := make(chan struct{})
+				readerDone := make(chan struct{})
+
+				// A concurrent container creation which checks the conmon
+				// features.
+				go func() {
+					defer GinkgoRecover()
+					defer close(readerDone)
+
+					for {
+						select {
+						case <-done:
+							return
+						default:
+							_ = sut.ConmonSupportsSync()
+							_ = sut.ConmonSupportsLogGlobalSizeMax()
+						}
+					}
+				}()
+
+				// When
+				err := sut.ReloadRuntimes(newConfig)
+
+				close(done)
+				<-readerDone
+
+				// Then
+				Expect(err).ToNot(HaveOccurred())
+				Expect(sut.Runtimes[config.DefaultRuntime].MonitorPath).To(Equal(conmon))
+				Expect(sut.ConmonSupportsSync()).To(BeFalse())
+			})
+
+			It("should warn if the deprecated conmon overrides a changed monitor_path", func() {
+				// Given
+				var logs bytes.Buffer
+				logrus.SetOutput(&logs)
+				DeferCleanup(logrus.SetOutput, os.Stderr)
+				DeferCleanup(logrus.SetLevel, logrus.GetLevel())
+				logrus.SetLevel(logrus.InfoLevel)
+				// Other specs leave a log filter hook behind.
+				logger := logrus.StandardLogger()
+				DeferCleanup(logger.ReplaceHooks, logger.ReplaceHooks(make(logrus.LevelHooks)))
+
+				// Like a conmon from the command line or the previous config.
+				sut.Conmon = sut.Runtimes[config.DefaultRuntime].MonitorPath
+				Expect(sut.TranslateMonitorFields(true)).To(Succeed())
+				published := sut.Runtimes[config.DefaultRuntime]
+
+				conmon := filepath.Join(t.MustTempDir("conmon"), "conmon")
+				Expect(os.WriteFile(
+					conmon, []byte("#!/bin/sh\necho 'conmon version 2.0.10'"), 0o755,
+				)).To(Succeed())
+
+				// When
+				Expect(sut.ReloadRuntimes(newConfig)).To(Succeed())
+
+				// Then
+				Expect(logs.String()).NotTo(ContainSubstring("monitor_path"))
+
+				// When
+				newConfig.Runtimes[config.DefaultRuntime].MonitorPath = conmon
+				err := sut.ReloadRuntimes(newConfig)
+
+				// Then
+				Expect(err).ToNot(HaveOccurred())
+				Expect(sut.Runtimes[config.DefaultRuntime]).To(BeIdenticalTo(published))
+				Expect(published.MonitorPath).To(Equal(sut.Conmon))
+				Expect(logs.String()).To(ContainSubstring(
+					"The changed monitor_path of runtime handler " + config.DefaultRuntime + " takes no effect",
+				))
+				Expect(logs.String()).NotTo(ContainSubstring("monitor_cgroup"))
+			})
+
+			It("should translate the monitor fields of a new runtime", func() {
+				// Given
+				newConfig.Runtimes["new"] = &config.RuntimeHandler{
+					RuntimePath: existingRuntimePath,
+				}
+
+				// When
+				err := sut.ReloadRuntimes(newConfig)
+
+				// Then
+				Expect(err).ToNot(HaveOccurred())
+				Expect(sut.Runtimes).To(HaveKey("new"))
+				Expect(sut.Runtimes["new"].MonitorPath).To(Equal(
+					sut.Runtimes[config.DefaultRuntime].MonitorPath,
+				))
+				Expect(sut.Runtimes["new"].MonitorCgroup).To(Equal(defaultMonitorCgroup()))
+			})
+
+			It("should keep the runtimes if the monitor fields are invalid", func() {
+				for name, breakHandler := range map[string]func(*config.RuntimeHandler){
+					"monitor_path":   func(h *config.RuntimeHandler) { h.MonitorPath = invalidPath },
+					"monitor_cgroup": func(h *config.RuntimeHandler) { h.MonitorCgroup = "invalid" },
+				} {
+					By(name)
+
+					// Given
+					published := sut.Runtimes[config.DefaultRuntime]
+					monitorPath := published.MonitorPath
+
+					reloaded := defaultConfig()
+					reloaded.Runtimes["new"] = &config.RuntimeHandler{
+						RuntimePath: existingRuntimePath,
+					}
+					breakHandler(reloaded.Runtimes[config.DefaultRuntime])
+
+					// When
+					err := sut.ReloadRuntimes(reloaded)
+
+					// Then
+					Expect(err).To(HaveOccurred())
+					Expect(sut.Runtimes).To(HaveLen(1))
+					Expect(sut.Runtimes[config.DefaultRuntime]).To(BeIdenticalTo(published))
+					Expect(published.MonitorPath).To(Equal(monitorPath))
+					Expect(sut.ConmonSupportsSync()).To(BeTrue())
+				}
+			})
 		})
 
 		Context("with conmon-rs", func() {

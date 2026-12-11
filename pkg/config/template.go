@@ -828,7 +828,8 @@ func RuntimesEqual(a, b Runtimes) bool {
 }
 
 // runtimeHandlersEqual compares the seccomp configurations of the handlers
-// with their Equal method, which reflect.DeepEqual cannot do.
+// with their Equal method, which reflect.DeepEqual cannot do. It ignores the
+// configured monitor fields, because only the translated ones take effect.
 func runtimeHandlersEqual(a, b *RuntimeHandler) bool {
 	if a == nil || b == nil {
 		return a == b
@@ -836,6 +837,7 @@ func runtimeHandlersEqual(a, b *RuntimeHandler) bool {
 
 	aCopy, bCopy := *a, *b
 	aCopy.seccompConfig, bCopy.seccompConfig = nil, nil
+	aCopy.configuredMonitor, bCopy.configuredMonitor = nil, nil
 
 	return reflect.DeepEqual(aCopy, bCopy) && a.seccompConfig.Equal(b.seccompConfig)
 }

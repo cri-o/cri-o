@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -322,20 +323,81 @@ func (c *Config) ReloadRdtConfig(newConfig *Config) error {
 	return nil
 }
 
+// warnOverriddenMonitorFields warns about every monitor_* option which the
+// reloaded config changes for a handler, but which a deprecated conmon,
+// conmon_cgroup or conmon_env of the running config still overrides. The
+// translation of the monitor fields replaces such an option silently, so the
+// reload would otherwise not show why the change takes no effect.
+func (c *Config) warnOverriddenMonitorFields(reloaded Runtimes) {
+	for name, handler := range reloaded {
+		if handler.configuredMonitor == nil {
+			continue
+		}
+
+		var running monitorFields
+		if r, ok := c.Runtimes[name]; ok && r.configuredMonitor != nil {
+			running = *r.configuredMonitor
+		}
+
+		configured := *handler.configuredMonitor
+
+		for _, option := range []struct {
+			name, deprecated string
+			overridden       bool
+		}{
+			{"monitor_path", "conmon", c.Conmon != "" && configured.path != running.path},
+			{"monitor_cgroup", "conmon_cgroup", c.ConmonCgroup != "" && configured.cgroup != running.cgroup},
+			{"monitor_env", "conmon_env", len(c.ConmonEnv) != 0 && !slices.Equal(configured.env, running.env)},
+		} {
+			if option.overridden {
+				logrus.Warnf(
+					"The changed %s of runtime handler %s takes no effect, "+
+						"because the deprecated %s of the running config overrides it until a restart",
+					option.name, name, option.deprecated,
+				)
+			}
+		}
+	}
+}
+
 // ReloadRuntimes reloads the runtimes configuration if changed.
 //
 // It validates copies of the new runtime handlers and publishes them
-// afterwards, because the validation fills fields like the conmon-rs features
-// and resolves the default of stream_websockets. Concurrent CRI calls must not
-// see a handler which is only partly validated. The validated copies get
-// compared with the running handlers, which the validation filled the same
-// way, so a reload of an unchanged configuration publishes nothing.
+// afterwards, because the validation fills fields like the conmon-rs features,
+// resolves the default of stream_websockets and translates the monitor fields.
+// Concurrent CRI calls must not see a handler which is only partly validated.
+// The validated copies get compared with the running handlers, which the
+// validation on the start of the server filled the same way, so a reload of an
+// unchanged configuration publishes nothing. Like on the start of the server, a
+// failed translation of the monitor fields of any handler fails the whole
+// reload.
 func (c *Config) ReloadRuntimes(newConfig *Config) error {
 	// The copy keeps the stream_enable_tls of the running streaming server,
 	// which does not support a live reload, for the default of
-	// stream_websockets.
+	// stream_websockets. It also keeps the cgroup manager and the deprecated
+	// conmon, conmon_cgroup and conmon_env of the running config, which may
+	// come from the command line, for the translation of the monitor fields.
 	validated := c.RuntimeConfig
 	validated.DefaultRuntime = newConfig.DefaultRuntime
+
+	// Only a value which the reloaded config sets counts as a change, because
+	// the running one may come from the command line.
+	for _, option := range []struct {
+		name    string
+		changed bool
+	}{
+		{"conmon", newConfig.Conmon != "" && newConfig.Conmon != c.Conmon},
+		{"conmon_cgroup", newConfig.ConmonCgroup != "" && newConfig.ConmonCgroup != c.ConmonCgroup},
+		{"conmon_env", newConfig.ConmonEnv != nil && !slices.Equal(newConfig.ConmonEnv, c.ConmonEnv)},
+	} {
+		if option.changed {
+			logrus.Warnf(
+				"The deprecated %s does not change on a config reload, it needs a restart. "+
+					"Use the monitor_* options of the runtime handlers instead",
+				option.name,
+			)
+		}
+	}
 
 	validated.Runtimes = make(Runtimes, len(newConfig.Runtimes))
 	for name, handler := range newConfig.Runtimes {
@@ -357,6 +419,16 @@ func (c *Config) ReloadRuntimes(newConfig *Config) error {
 	if err := validated.ValidateRuntimes(); err != nil {
 		return fmt.Errorf("unable to reload runtimes: %w", err)
 	}
+
+	// Like RuntimeConfig.Validate on the start of the server, which
+	// translates the monitor fields after the validation of the handlers. It
+	// resolves the conmon path and sets the conmon manager of the copy, which
+	// gets published together with the handlers.
+	if err := validated.TranslateMonitorFields(true); err != nil {
+		return fmt.Errorf("unable to reload runtimes: %w", err)
+	}
+
+	c.warnOverriddenMonitorFields(validated.Runtimes)
 
 	for name, handler := range validated.Runtimes {
 		if handler.seccompConfig == nil {
@@ -386,7 +458,7 @@ func (c *Config) ReloadRuntimes(newConfig *Config) error {
 		logConfig("default_runtime", validated.DefaultRuntime)
 	}
 
-	c.setRuntimeHandlers(validated.Runtimes, validated.DefaultRuntime)
+	c.setRuntimeHandlers(validated.Runtimes, validated.DefaultRuntime, validated.conmonManager)
 
 	return nil
 }
