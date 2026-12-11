@@ -64,7 +64,7 @@ require (
 	github.com/uptrace/opentelemetry-go-extra/otellogrus v0.4.0
 	github.com/urfave/cli/v2 v2.27.7
 	github.com/vishvananda/netlink v1.3.1
-	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.72.0
+	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.73.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
@@ -75,18 +75,18 @@ require (
 	go.uber.org/mock v0.6.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sync v0.25.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
-	k8s.io/api v0.38.0-beta.0
-	k8s.io/apimachinery v0.38.0-beta.0
-	k8s.io/client-go v0.38.0-beta.0
-	k8s.io/component-base v0.38.0-beta.0
+	k8s.io/api v0.39.0-alpha.0
+	k8s.io/apimachinery v0.39.0-alpha.0
+	k8s.io/client-go v0.39.0-alpha.0
+	k8s.io/component-base v0.39.0-alpha.0
 	k8s.io/cri-api v0.39.0-alpha.0
-	k8s.io/cri-client v0.38.0-beta.0
-	k8s.io/cri-streaming v0.38.0-beta.0
+	k8s.io/cri-client v0.39.0-alpha.0
+	k8s.io/cri-streaming v0.39.0-alpha.0
 	k8s.io/klog/v2 v2.140.0
-	k8s.io/kubelet v0.38.0-beta.0
+	k8s.io/kubelet v0.39.0-alpha.0
 	k8s.io/utils v0.0.0-20260626114624-be93311217bd
 	sigs.k8s.io/knftables v0.0.22
 	sigs.k8s.io/release-utils v0.12.5
@@ -236,7 +236,7 @@ require (
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	k8s.io/kube-openapi v0.0.0-20261014044854-ca3452a79603 // indirect
-	k8s.io/streaming v0.38.0-beta.0 // indirect
+	k8s.io/streaming v0.39.0-alpha.0 // indirect
 	sigs.k8s.io/json v0.0.0-20250730193827-2d320260d730 // indirect
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v7 v7.0.1 // indirect

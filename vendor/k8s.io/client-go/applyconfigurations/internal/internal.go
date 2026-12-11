@@ -1819,6 +1819,26 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: string
       default: ""
+- name: io.k8s.api.apps.v1.DeploymentSchedulingConfiguration
+  map:
+    fields:
+    - name: disruptionMode
+      type:
+        namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupDisruptionMode
+    - name: resourceClaims
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupResourceClaim
+          elementRelationship: associative
+          keys:
+          - name
+    - name: schedulingConstraints
+      type:
+        namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupSchedulingConstraints
+    - name: schedulingPolicy
+      type:
+        namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupSchedulingPolicy
 - name: io.k8s.api.apps.v1.DeploymentSpec
   map:
     fields:
@@ -1837,6 +1857,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: revisionHistoryLimit
       type:
         scalar: numeric
+    - name: scheduling
+      type:
+        namedType: io.k8s.api.apps.v1.DeploymentSchedulingConfiguration
     - name: selector
       type:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.LabelSelector
@@ -2218,6 +2241,26 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: string
       default: ""
+- name: io.k8s.api.apps.v1beta1.DeploymentSchedulingConfiguration
+  map:
+    fields:
+    - name: disruptionMode
+      type:
+        namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupDisruptionMode
+    - name: resourceClaims
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupResourceClaim
+          elementRelationship: associative
+          keys:
+          - name
+    - name: schedulingConstraints
+      type:
+        namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupSchedulingConstraints
+    - name: schedulingPolicy
+      type:
+        namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupSchedulingPolicy
 - name: io.k8s.api.apps.v1beta1.DeploymentSpec
   map:
     fields:
@@ -2239,6 +2282,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: rollbackTo
       type:
         namedType: io.k8s.api.apps.v1beta1.RollbackConfig
+    - name: scheduling
+      type:
+        namedType: io.k8s.api.apps.v1beta1.DeploymentSchedulingConfiguration
     - name: selector
       type:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.LabelSelector
@@ -2642,6 +2688,26 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: string
       default: ""
+- name: io.k8s.api.apps.v1beta2.DeploymentSchedulingConfiguration
+  map:
+    fields:
+    - name: disruptionMode
+      type:
+        namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupDisruptionMode
+    - name: resourceClaims
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupResourceClaim
+          elementRelationship: associative
+          keys:
+          - name
+    - name: schedulingConstraints
+      type:
+        namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupSchedulingConstraints
+    - name: schedulingPolicy
+      type:
+        namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupSchedulingPolicy
 - name: io.k8s.api.apps.v1beta2.DeploymentSpec
   map:
     fields:
@@ -2660,6 +2726,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: revisionHistoryLimit
       type:
         scalar: numeric
+    - name: scheduling
+      type:
+        namedType: io.k8s.api.apps.v1beta2.DeploymentSchedulingConfiguration
     - name: selector
       type:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.LabelSelector
@@ -3688,6 +3757,9 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: string
       default: ""
+    - name: name
+      type:
+        scalar: string
     - name: onExitCodes
       type:
         namedType: io.k8s.api.batch.v1.PodFailurePolicyOnExitCodesRequirement
@@ -4655,6 +4727,12 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: user
       type:
         scalar: string
+- name: io.k8s.api.core.v1.CgroupOptions
+  map:
+    fields:
+    - name: mountMode
+      type:
+        scalar: string
 - name: io.k8s.api.core.v1.CinderPersistentVolumeSource
   map:
     fields:
@@ -4892,6 +4970,9 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             namedType: io.k8s.api.core.v1.EnvFromSource
           elementRelationship: atomic
+    - name: hostCgroupNamespace
+      type:
+        scalar: boolean
     - name: image
       type:
         scalar: string
@@ -5391,6 +5472,9 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             namedType: io.k8s.api.core.v1.EnvFromSource
           elementRelationship: atomic
+    - name: hostCgroupNamespace
+      type:
+        scalar: boolean
     - name: image
       type:
         scalar: string
@@ -5585,6 +5669,23 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             scalar: string
           elementRelationship: atomic
+- name: io.k8s.api.core.v1.ExtraNodeAllocatableResource
+  map:
+    fields:
+    - name: containerName
+      type:
+        scalar: string
+      default: ""
+    - name: limits
+      type:
+        map:
+          elementType:
+            namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+    - name: requests
+      type:
+        map:
+          elementType:
+            namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
 - name: io.k8s.api.core.v1.FCVolumeSource
   map:
     fields:
@@ -6216,58 +6317,6 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: requiredDuringSchedulingIgnoredDuringExecution
       type:
         namedType: io.k8s.api.core.v1.NodeSelector
-- name: io.k8s.api.core.v1.NodeAllocatableMappedResources
-  map:
-    fields:
-    - name: name
-      type:
-        scalar: string
-      default: ""
-    - name: quantity
-      type:
-        namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
-- name: io.k8s.api.core.v1.NodeAllocatableOverheadResources
-  map:
-    fields:
-    - name: name
-      type:
-        scalar: string
-      default: ""
-    - name: perContainer
-      type:
-        namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
-    - name: perPod
-      type:
-        namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
-- name: io.k8s.api.core.v1.NodeAllocatableResourceClaimStatus
-  map:
-    fields:
-    - name: containers
-      type:
-        list:
-          elementType:
-            scalar: string
-          elementRelationship: associative
-    - name: mapping
-      type:
-        list:
-          elementType:
-            namedType: io.k8s.api.core.v1.NodeAllocatableMappedResources
-          elementRelationship: associative
-          keys:
-          - name
-    - name: overhead
-      type:
-        list:
-          elementType:
-            namedType: io.k8s.api.core.v1.NodeAllocatableOverheadResources
-          elementRelationship: associative
-          keys:
-          - name
-    - name: resourceClaimName
-      type:
-        scalar: string
-      default: ""
 - name: io.k8s.api.core.v1.NodeCondition
   map:
     fields:
@@ -6347,6 +6396,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: io.k8s.api.core.v1.NodeRuntimeHandlerFeatures
   map:
     fields:
+    - name: cgroupNamespaces
+      type:
+        scalar: boolean
     - name: recursiveReadOnlyMounts
       type:
         scalar: boolean
@@ -7284,6 +7336,9 @@ var schemaYAML = typed.YAMLObject(`types:
         map:
           elementType:
             namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+    - name: podNetwork
+      type:
+        scalar: string
     - name: preemptionPolicy
       type:
         scalar: string
@@ -7405,6 +7460,14 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: extendedResourceClaimStatus
       type:
         namedType: io.k8s.api.core.v1.PodExtendedResourceClaimStatus
+    - name: extraNodeAllocatableResources
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.api.core.v1.ExtraNodeAllocatableResource
+          elementRelationship: associative
+          keys:
+          - containerName
     - name: hostIP
       type:
         scalar: string
@@ -7423,14 +7486,6 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: message
       type:
         scalar: string
-    - name: nodeAllocatableResourceClaimStatuses
-      type:
-        list:
-          elementType:
-            namedType: io.k8s.api.core.v1.NodeAllocatableResourceClaimStatus
-          elementRelationship: associative
-          keys:
-          - resourceClaimName
     - name: nominatedNodeName
       type:
         scalar: string
@@ -7474,11 +7529,11 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: startTime
       type:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Time
-    - name: volumeHealth
+    - name: volumeStatuses
       type:
         list:
           elementType:
-            namedType: io.k8s.api.core.v1.PodVolumeHealth
+            namedType: io.k8s.api.core.v1.PodVolumeStatus
           elementRelationship: associative
           keys:
           - name
@@ -7510,21 +7565,15 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         namedType: io.k8s.api.core.v1.PodSpec
       default: {}
-- name: io.k8s.api.core.v1.PodVolumeHealth
+- name: io.k8s.api.core.v1.PodVolumeStatus
   map:
     fields:
-    - name: healthConditions
+    - name: healthStatus
       type:
-        list:
-          elementType:
-            namedType: io.k8s.api.core.v1.VolumeHealthCondition
-          elementRelationship: associative
-          keys:
-          - status
-          - reason
-    - name: lastTransitionTime
+        namedType: io.k8s.api.core.v1.VolumeHealthStatus
+    - name: hostPhase
       type:
-        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.Time
+        scalar: string
     - name: name
       type:
         scalar: string
@@ -8167,6 +8216,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: capabilities
       type:
         namedType: io.k8s.api.core.v1.Capabilities
+    - name: cgroupOptions
+      type:
+        namedType: io.k8s.api.core.v1.CgroupOptions
     - name: privileged
       type:
         scalar: boolean
@@ -9406,6 +9458,26 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: string
       default: ""
+- name: io.k8s.api.extensions.v1beta1.DeploymentSchedulingConfiguration
+  map:
+    fields:
+    - name: disruptionMode
+      type:
+        namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupDisruptionMode
+    - name: resourceClaims
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupResourceClaim
+          elementRelationship: associative
+          keys:
+          - name
+    - name: schedulingConstraints
+      type:
+        namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupSchedulingConstraints
+    - name: schedulingPolicy
+      type:
+        namedType: io.k8s.api.scheduling.v1.WorkloadPodGroupSchedulingPolicy
 - name: io.k8s.api.extensions.v1beta1.DeploymentSpec
   map:
     fields:
@@ -9427,6 +9499,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: rollbackTo
       type:
         namedType: io.k8s.api.extensions.v1beta1.RollbackConfig
+    - name: scheduling
+      type:
+        namedType: io.k8s.api.extensions.v1beta1.DeploymentSchedulingConfiguration
     - name: selector
       type:
         namedType: io.k8s.apimachinery.pkg.apis.meta.v1.LabelSelector
@@ -12969,9 +13044,21 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: io.k8s.api.resource.v1.Counter
   map:
     fields:
+    - name: consumptionPolicy
+      type:
+        namedType: io.k8s.api.resource.v1.CapacityRequestPolicy
     - name: value
       type:
         namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+- name: io.k8s.api.resource.v1.CounterRequirement
+  map:
+    fields:
+    - name: value
+      type:
+        namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+    - name: valueFrom
+      type:
+        namedType: io.k8s.api.resource.v1.CounterValueFrom
 - name: io.k8s.api.resource.v1.CounterSet
   map:
     fields:
@@ -12981,6 +13068,25 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             namedType: io.k8s.api.resource.v1.Counter
     - name: name
+      type:
+        scalar: string
+      default: ""
+- name: io.k8s.api.resource.v1.CounterSetConsumption
+  map:
+    fields:
+    - name: counterSet
+      type:
+        scalar: string
+      default: ""
+    - name: counters
+      type:
+        map:
+          elementType:
+            namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+- name: io.k8s.api.resource.v1.CounterValueFrom
+  map:
+    fields:
+    - name: capacityName
       type:
         scalar: string
       default: ""
@@ -13192,6 +13298,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: extendedResourceName
       type:
         scalar: string
+    - name: extendedResourceRequest
+      type:
+        namedType: io.k8s.api.resource.v1.ExtendedResourceRequest
     - name: selectors
       type:
         list:
@@ -13230,7 +13339,7 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         map:
           elementType:
-            namedType: io.k8s.api.resource.v1.Counter
+            namedType: io.k8s.api.resource.v1.CounterRequirement
 - name: io.k8s.api.resource.v1.DeviceDerivedAttribute
   map:
     fields:
@@ -13281,6 +13390,14 @@ var schemaYAML = typed.YAMLObject(`types:
         map:
           elementType:
             namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+    - name: consumedCounters
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.api.resource.v1.CounterSetConsumption
+          elementRelationship: associative
+          keys:
+          - counterSet
     - name: device
       type:
         scalar: string
@@ -13418,6 +13535,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: io.k8s.api.resource.v1.DeviceTaintSelector
   map:
     fields:
+    - name: all
+      type:
+        scalar: boolean
     - name: device
       type:
         scalar: string
@@ -13483,6 +13603,12 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             namedType: io.k8s.api.resource.v1.DeviceToleration
           elementRelationship: atomic
+- name: io.k8s.api.resource.v1.ExtendedResourceRequest
+  map:
+    fields:
+    - name: capacity
+      type:
+        namedType: io.k8s.api.resource.v1.CapacityRequirements
 - name: io.k8s.api.resource.v1.NetworkDeviceData
   map:
     fields:
@@ -13775,6 +13901,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: io.k8s.api.resource.v1alpha3.DeviceTaintSelector
   map:
     fields:
+    - name: all
+      type:
+        scalar: boolean
     - name: device
       type:
         scalar: string
@@ -14076,9 +14205,21 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: io.k8s.api.resource.v1beta1.Counter
   map:
     fields:
+    - name: consumptionPolicy
+      type:
+        namedType: io.k8s.api.resource.v1beta1.CapacityRequestPolicy
     - name: value
       type:
         namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+- name: io.k8s.api.resource.v1beta1.CounterRequirement
+  map:
+    fields:
+    - name: value
+      type:
+        namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+    - name: valueFrom
+      type:
+        namedType: io.k8s.api.resource.v1beta1.CounterValueFrom
 - name: io.k8s.api.resource.v1beta1.CounterSet
   map:
     fields:
@@ -14088,6 +14229,25 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             namedType: io.k8s.api.resource.v1beta1.Counter
     - name: name
+      type:
+        scalar: string
+      default: ""
+- name: io.k8s.api.resource.v1beta1.CounterSetConsumption
+  map:
+    fields:
+    - name: counterSet
+      type:
+        scalar: string
+      default: ""
+    - name: counters
+      type:
+        map:
+          elementType:
+            namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+- name: io.k8s.api.resource.v1beta1.CounterValueFrom
+  map:
+    fields:
+    - name: capacityName
       type:
         scalar: string
       default: ""
@@ -14248,6 +14408,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: extendedResourceName
       type:
         scalar: string
+    - name: extendedResourceRequest
+      type:
+        namedType: io.k8s.api.resource.v1beta1.ExtendedResourceRequest
     - name: selectors
       type:
         list:
@@ -14286,7 +14449,7 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         map:
           elementType:
-            namedType: io.k8s.api.resource.v1beta1.Counter
+            namedType: io.k8s.api.resource.v1beta1.CounterRequirement
 - name: io.k8s.api.resource.v1beta1.DeviceDerivedAttribute
   map:
     fields:
@@ -14368,6 +14531,14 @@ var schemaYAML = typed.YAMLObject(`types:
         map:
           elementType:
             namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+    - name: consumedCounters
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.api.resource.v1beta1.CounterSetConsumption
+          elementRelationship: associative
+          keys:
+          - counterSet
     - name: device
       type:
         scalar: string
@@ -14479,6 +14650,12 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: value
       type:
         scalar: string
+- name: io.k8s.api.resource.v1beta1.ExtendedResourceRequest
+  map:
+    fields:
+    - name: capacity
+      type:
+        namedType: io.k8s.api.resource.v1beta1.CapacityRequirements
 - name: io.k8s.api.resource.v1beta1.NetworkDeviceData
   map:
     fields:
@@ -14799,9 +14976,21 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: io.k8s.api.resource.v1beta2.Counter
   map:
     fields:
+    - name: consumptionPolicy
+      type:
+        namedType: io.k8s.api.resource.v1beta2.CapacityRequestPolicy
     - name: value
       type:
         namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+- name: io.k8s.api.resource.v1beta2.CounterRequirement
+  map:
+    fields:
+    - name: value
+      type:
+        namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+    - name: valueFrom
+      type:
+        namedType: io.k8s.api.resource.v1beta2.CounterValueFrom
 - name: io.k8s.api.resource.v1beta2.CounterSet
   map:
     fields:
@@ -14811,6 +15000,25 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             namedType: io.k8s.api.resource.v1beta2.Counter
     - name: name
+      type:
+        scalar: string
+      default: ""
+- name: io.k8s.api.resource.v1beta2.CounterSetConsumption
+  map:
+    fields:
+    - name: counterSet
+      type:
+        scalar: string
+      default: ""
+    - name: counters
+      type:
+        map:
+          elementType:
+            namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+- name: io.k8s.api.resource.v1beta2.CounterValueFrom
+  map:
+    fields:
+    - name: capacityName
       type:
         scalar: string
       default: ""
@@ -15022,6 +15230,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: extendedResourceName
       type:
         scalar: string
+    - name: extendedResourceRequest
+      type:
+        namedType: io.k8s.api.resource.v1beta2.ExtendedResourceRequest
     - name: selectors
       type:
         list:
@@ -15060,7 +15271,7 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         map:
           elementType:
-            namedType: io.k8s.api.resource.v1beta2.Counter
+            namedType: io.k8s.api.resource.v1beta2.CounterRequirement
 - name: io.k8s.api.resource.v1beta2.DeviceDerivedAttribute
   map:
     fields:
@@ -15111,6 +15322,14 @@ var schemaYAML = typed.YAMLObject(`types:
         map:
           elementType:
             namedType: io.k8s.apimachinery.pkg.api.resource.Quantity
+    - name: consumedCounters
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.api.resource.v1beta2.CounterSetConsumption
+          elementRelationship: associative
+          keys:
+          - counterSet
     - name: device
       type:
         scalar: string
@@ -15248,6 +15467,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: io.k8s.api.resource.v1beta2.DeviceTaintSelector
   map:
     fields:
+    - name: all
+      type:
+        scalar: boolean
     - name: device
       type:
         scalar: string
@@ -15313,6 +15535,12 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             namedType: io.k8s.api.resource.v1beta2.DeviceToleration
           elementRelationship: atomic
+- name: io.k8s.api.resource.v1beta2.ExtendedResourceRequest
+  map:
+    fields:
+    - name: capacity
+      type:
+        namedType: io.k8s.api.resource.v1beta2.CapacityRequirements
 - name: io.k8s.api.resource.v1beta2.NetworkDeviceData
   map:
     fields:
@@ -16744,9 +16972,28 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             scalar: string
           elementRelationship: atomic
+- name: io.k8s.api.storage.v1.CSINodeDriverRegistration
+  map:
+    fields:
+    - name: name
+      type:
+        scalar: string
+      default: ""
+    - name: nodeID
+      type:
+        scalar: string
+      default: ""
 - name: io.k8s.api.storage.v1.CSINodeSpec
   map:
     fields:
+    - name: driverRegistrations
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.api.storage.v1.CSINodeDriverRegistration
+          elementRelationship: associative
+          keys:
+          - name
     - name: drivers
       type:
         list:
@@ -17207,9 +17454,28 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             scalar: string
           elementRelationship: atomic
+- name: io.k8s.api.storage.v1beta1.CSINodeDriverRegistration
+  map:
+    fields:
+    - name: name
+      type:
+        scalar: string
+      default: ""
+    - name: nodeID
+      type:
+        scalar: string
+      default: ""
 - name: io.k8s.api.storage.v1beta1.CSINodeSpec
   map:
     fields:
+    - name: driverRegistrations
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.api.storage.v1beta1.CSINodeDriverRegistration
+          elementRelationship: associative
+          keys:
+          - name
     - name: drivers
       type:
         list:
