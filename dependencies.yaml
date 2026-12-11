@@ -66,7 +66,7 @@ dependencies:
         match: "^    version:"
 
   - name: conmon
-    version: v2.2.1
+    version: "4ceae7092e55445c37663e6e69cb544999588b7b"
     refPaths:
       - path: scripts/versions
         match: '^    \["conmon"\]='
@@ -74,7 +74,7 @@ dependencies:
         match: "^conmon_git_version:"
 
   - name: cri-tools
-    version: "d5a467e073b79a60cefd3ba5adc0964ca458b420"
+    version: "131c455a9c261843d951a750c330ba447ab92309"
     refPaths:
       - path: contrib/test/ci/vars.yml
         match: "^cri_tools_git_version:"
@@ -82,7 +82,7 @@ dependencies:
         match: '^    \["cri-tools"\]='
 
   - name: crun
-    version: "1.31"
+    version: "a0e36a99e65bd8ddd71a648fee893a830589e12b"
     refPaths:
       - path: scripts/versions
         match: '^    \["crun"\]='
