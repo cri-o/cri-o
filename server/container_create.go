@@ -15,6 +15,7 @@ import (
 	"time"
 
 	securejoin "github.com/cyphar/filepath-securejoin"
+	"github.com/moby/sys/mountinfo"
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
 	rspec "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/opencontainers/runtime-tools/generate"
@@ -23,7 +24,6 @@ import (
 	"go.podman.io/common/pkg/timezone"
 	cstorage "go.podman.io/storage"
 	"go.podman.io/storage/pkg/idtools"
-	"go.podman.io/storage/pkg/mount"
 	"go.podman.io/storage/pkg/stringid"
 	"go.podman.io/storage/pkg/unshare"
 	"golang.org/x/sys/unix"
@@ -111,43 +111,38 @@ type containerImageResult struct {
 }
 
 // Ensure mount point on which path is mounted, is shared.
-func ensureShared(path string, mountInfos []*mount.Info) error {
-	sourceMount, optionalOpts, err := getSourceMount(path, mountInfos)
+func ensureShared(path string) error {
+	mi, err := mountinfo.MountOf(path)
 	if err != nil {
 		return err
 	}
 
-	// Make sure source mount point is shared.
-	optsSplit := strings.SplitSeq(optionalOpts, " ")
-	for opt := range optsSplit {
-		if strings.HasPrefix(opt, "shared:") {
-			return nil
-		}
+	if _, shared := mi.PeerGroup(); shared {
+		return nil
 	}
 
-	return fmt.Errorf("path %q is mounted on %q but it is not a shared mount", path, sourceMount)
+	return fmt.Errorf("path %q is mounted on %q but it is not a shared mount", path, mi.Mountpoint)
 }
 
 // Ensure mount point on which path is mounted, is either shared or slave.
-func ensureSharedOrSlave(path string, mountInfos []*mount.Info) error {
-	sourceMount, optionalOpts, err := getSourceMount(path, mountInfos)
+func ensureSharedOrSlave(path string) error {
+	mi, err := mountinfo.MountOf(path)
 	if err != nil {
 		return err
 	}
-	// Make sure source mount point is shared.
-	optsSplit := strings.SplitSeq(optionalOpts, " ")
-	for opt := range optsSplit {
-		if strings.HasPrefix(opt, "shared:") {
-			return nil
-		} else if strings.HasPrefix(opt, "master:") {
-			return nil
-		}
+
+	if _, shared := mi.PeerGroup(); shared {
+		return nil
+	}
+
+	if _, slave := mi.Master(); slave {
+		return nil
 	}
 
 	return fmt.Errorf(
 		"path %q is mounted on %q but it is not a shared or slave mount",
 		path,
-		sourceMount,
+		mi.Mountpoint,
 	)
 }
 

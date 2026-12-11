@@ -221,15 +221,15 @@ func (s *Server) addOCIBindMounts(
 		specgen.AddMount(m)
 	}
 
-	mountInfos, err := mount.GetMounts()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
 	var logMounts *linklogs.Mounts
 
 	if sb != nil {
 		if volumeName, ok := v2.GetAnnotationValue(sb.Annotations(), v2.LinkLogs); ok {
+			mountInfos, err := mount.GetMounts()
+			if err != nil {
+				return nil, nil, nil, err
+			}
+
 			logMounts, err = linklogs.NewMounts(
 				sb.Labels()[kubeletTypes.KubernetesPodUIDLabel],
 				volumeName,
@@ -392,7 +392,7 @@ func (s *Server) addOCIBindMounts(
 			// Since default root propagation in runc is rprivate ignore
 			// setting the root propagation
 		case types.MountPropagation_PROPAGATION_BIDIRECTIONAL:
-			if err := ensureShared(src, mountInfos); err != nil {
+			if err := ensureShared(src); err != nil {
 				return nil, nil, nil, err
 			}
 
@@ -402,7 +402,7 @@ func (s *Server) addOCIBindMounts(
 				return nil, nil, nil, err
 			}
 		case types.MountPropagation_PROPAGATION_HOST_TO_CONTAINER:
-			if err := ensureSharedOrSlave(src, mountInfos); err != nil {
+			if err := ensureSharedOrSlave(src); err != nil {
 				return nil, nil, nil, err
 			}
 
