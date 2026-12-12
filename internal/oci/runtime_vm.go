@@ -918,11 +918,22 @@ func (r *runtimeVM) StopContainer(ctx context.Context, c *Container, timeout int
 	c.opLock.Lock()
 	defer c.opLock.Unlock()
 
-	// Cancel the context before returning to ensure goroutines are stopped.
-	ctx, cancel := context.WithCancel(r.ctx)
+	// The stop does not get canceled together with the request, but it ends
+	// at the deadline of the caller, if any, so that a shim which does not
+	// answer cannot hold a bounded caller (like the cleanup of a failed
+	// sandbox creation) open. Cancel the context before returning to ensure
+	// goroutines are stopped.
+	var cancel context.CancelFunc
+	if deadline, ok := ctx.Deadline(); ok {
+		ctx, cancel = context.WithDeadline(r.ctx, deadline)
+	} else {
+		ctx, cancel = context.WithCancel(r.ctx)
+	}
 	defer cancel()
 
-	stopCh := make(chan error)
+	// Buffered, so that the waiting goroutine does not leak if the stop
+	// returns before the container terminated.
+	stopCh := make(chan error, 1)
 
 	go func() {
 		// A closed connection is expected when stopping the container, with the
@@ -946,7 +957,7 @@ func (r *runtimeVM) StopContainer(ctx context.Context, c *Container, timeout int
 
 		timeoutDuration := timeoutFromSeconds(timeout)
 
-		err := r.waitCtrTerminate(sig, stopCh, timeoutDuration)
+		err := r.waitCtrTerminate(ctx, sig, stopCh, timeoutDuration)
 		if err == nil {
 			c.state.Finished = time.Now()
 			c.state.Status = ContainerStateStopped
@@ -963,7 +974,7 @@ func (r *runtimeVM) StopContainer(ctx context.Context, c *Container, timeout int
 		return err
 	}
 
-	if err := r.waitCtrTerminate(sig, stopCh, killContainerTimeout); err != nil {
+	if err := r.waitCtrTerminate(ctx, sig, stopCh, killContainerTimeout); err != nil {
 		log.Errorf(ctx, "%v", err)
 
 		return err
@@ -1000,6 +1011,7 @@ func (r *runtimeVM) shouldBeStopped(ctx context.Context, c *Container) error {
 }
 
 func (r *runtimeVM) waitCtrTerminate(
+	ctx context.Context,
 	sig syscall.Signal,
 	stopCh chan error,
 	timeout time.Duration,
@@ -1009,6 +1021,8 @@ func (r *runtimeVM) waitCtrTerminate(
 		return err
 	case <-time.After(timeout):
 		return fmt.Errorf("StopContainer with signal %v timed out after (%v)", sig, timeout)
+	case <-ctx.Done():
+		return fmt.Errorf("StopContainer with signal %v: %w", sig, ctx.Err())
 	}
 }
 

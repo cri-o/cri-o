@@ -13,3 +13,13 @@ import (
 func (s *Sandbox) SetPortMappings(portMappings []*hostport.PortMapping) {
 	s.portMappings = portMappings
 }
+
+// SetShmPath sets the ShmPath for the Sandbox.
+func (s *Sandbox) SetShmPath(shmPath string) {
+	s.shmPath = shmPath
+}
+
+// SetRuntimeHandler sets the RuntimeHandler for the Sandbox.
+func (s *Sandbox) SetRuntimeHandler(runtimeHandler string) {
+	s.runtimeHandler = runtimeHandler
+}
