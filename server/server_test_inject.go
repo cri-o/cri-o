@@ -37,7 +37,81 @@ func (s *Server) DeleteOrphanedImageVolumes(ctx context.Context, imageVolumes ma
 	s.deleteOrphanedImageVolumes(ctx, imageVolumes)
 }
 
+// PullImageWaiters returns the number of callers waiting for in-progress
+// pulls of the image.
+func (s *Server) PullImageWaiters(image string) int {
+	s.pullOperationsLock.Lock()
+	defer s.pullOperationsLock.Unlock()
+
+	waiters := 0
+
+	for pullArgs, pullOp := range s.pullOperationsInProgress {
+		if pullArgs.image == image {
+			waiters += pullOp.waiters
+		}
+	}
+
+	return waiters
+}
+
+// PullImageWaitersWithAuth returns the number of callers waiting for
+// in-progress pulls of the image which use a namespaced auth file.
+func (s *Server) PullImageWaitersWithAuth(image string) int {
+	s.pullOperationsLock.Lock()
+	defer s.pullOperationsLock.Unlock()
+
+	waiters := 0
+
+	for pullArgs, pullOp := range s.pullOperationsInProgress {
+		if pullArgs.image == image && pullArgs.namespacedAuth {
+			waiters += pullOp.waiters
+		}
+	}
+
+	return waiters
+}
+
 // SecurityProfiles returns the store of the security profiles.
 func (s *Server) SecurityProfiles() *securityprofile.Store {
 	return s.securityProfiles
+}
+
+// PullOperation is a pull operation of the server.
+type PullOperation = pullOperation
+
+// testPullArguments returns the arguments of a pull of the image for the pod
+// in the namespace, like PullImage chooses them.
+func testPullArguments(image, namespace, pod string, namespacedAuth bool) *pullArguments {
+	pullArgs := &pullArguments{image: image, namespace: namespace, namespacedAuth: namespacedAuth}
+	if namespacedAuth {
+		pullArgs.pod = pod
+	}
+
+	return pullArgs
+}
+
+// StartOrJoinPull starts or joins a pull operation of the image for the pod in
+// the namespace without running it.
+func (s *Server) StartOrJoinPull(
+	image, namespace, pod string, namespacedAuth bool, failedOp *PullOperation,
+) (*PullOperation, bool) {
+	return s.startOrJoinPullOperation(
+		testPullArguments(image, namespace, pod, namespacedAuth), pod, failedOp,
+	)
+}
+
+// FinishPull finishes a pull operation started by StartOrJoinPull with the
+// given error. callerGone marks the error as caused by the pulling caller.
+func (s *Server) FinishPull(
+	image, namespace, pod string,
+	namespacedAuth bool,
+	pullOp *PullOperation,
+	err error,
+	callerGone bool,
+) {
+	pullOp.err = err
+	pullOp.callerGone = callerGone
+	s.finishPullOperation(
+		context.Background(), testPullArguments(image, namespace, pod, namespacedAuth), pullOp,
+	)
 }

@@ -83,8 +83,12 @@ type Server struct {
 	minimumMappableUID, minimumMappableGID int64
 
 	// pullOperationsInProgress is used to avoid pulling the same image in parallel. Goroutines
-	// will block on the pullResult.
+	// will block on the pullOperation.
 	pullOperationsInProgress map[pullArguments]*pullOperation
+	// imagePullsInProgress counts the pull operations per image, protected
+	// by pullOperationsLock. Pulls with different arguments can run for the
+	// same image, which stays marked as being pulled until the last ends.
+	imagePullsInProgress map[string]int
 	// pullOperationsLock is used to synchronize pull operations.
 	pullOperationsLock sync.Mutex
 
@@ -110,24 +114,43 @@ type Server struct {
 // pullArguments are used to identify a pullOperation via an input image name and
 // possibly specified credentials.
 type pullArguments struct {
-	image         string
+	image string
+	// sandboxCgroup is only set if the pull runs in the pod cgroup, to keep
+	// pulls for different pods deduplicated otherwise.
 	sandboxCgroup string
 	credentials   imageTypes.DockerAuthConfig
 	namespace     string
-	imageServer   storage.ImageServer
+	// namespacedAuth is true if the pull uses a namespaced auth file.
+	namespacedAuth bool
+	// pod is the name of the pod sandbox, only set together with
+	// namespacedAuth, because the auth file holds the credentials of a
+	// single pod.
+	pod         string
+	imageServer storage.ImageServer
 }
 
 // pullOperation is used to synchronize parallel pull operations via the
-// server's pullCache.  Goroutines can block the pullOperation's waitgroup and
-// be released once the pull operation has finished.
+// server's pullOperationsInProgress. Goroutines can wait for done to be closed
+// once the pull operation has finished.
 type pullOperation struct {
-	// wg allows for Goroutines trying to pull the same image to wait until the
-	// currently running pull operation has finished.
-	wg sync.WaitGroup
+	// done is closed when the currently running pull operation has finished.
+	done chan struct{}
+	// waiters is the number of callers waiting for the pull operation,
+	// protected by the server's pullOperationsLock.
+	waiters int
+	// namespacedAuth is true if the pull uses a namespaced auth file.
+	namespacedAuth bool
 	// imageRef is the resolved image ID to return in the CRI PullImageResponse
 	imageRef string
 	// err is the error indicating if the pull operation has succeeded or not.
 	err error
+	// callerGone is true if the pull failed after the context of the caller
+	// running it was done. Waiters which are still active retry the pull then.
+	callerGone bool
+	// replacement is the pull which the first retrying waiter started after
+	// this one failed, protected by the server's pullOperationsLock. The
+	// other waiters join it, even if it finished already.
+	replacement *pullOperation
 }
 
 // StopStreamServer stops the stream server.
@@ -578,6 +601,7 @@ func New(
 		minimumMappableUID:       config.MinimumMappableUID,
 		minimumMappableGID:       config.MinimumMappableGID,
 		pullOperationsInProgress: make(map[pullArguments]*pullOperation),
+		imagePullsInProgress:     make(map[string]int),
 		resourceStore:            resourcestore.New(),
 		hooksRetriever:           runtimehandlerhooks.NewHooksRetriever(ctx, config),
 		artifactStore:            artifactStore,
