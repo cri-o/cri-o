@@ -84,6 +84,11 @@ function run_test() {
 	run_test -test.run TestAnnotationInjection
 }
 
+@test "run NRI ContainerImage test" {
+	start_crio
+	run_test -test.run TestContainerImage
+}
+
 @test "run NRI DeviceInjection test" {
 	if [[ "$TEST_USERNS" == "1" ]]; then
 		skip "skip test for user namespace"
