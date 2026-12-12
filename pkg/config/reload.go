@@ -47,6 +47,13 @@ func (c *Config) Reload(ctx context.Context) error {
 		log.Infof(ctx, "Skipping not-existing config path %q", c.dropInConfigDir)
 	}
 
+	// Command line flags rank above the config files, as they do at startup.
+	if c.reloadOverrides != nil {
+		if err := c.reloadOverrides(newConfig); err != nil {
+			return fmt.Errorf("apply command line overrides: %w", err)
+		}
+	}
+
 	// Reload all available options
 	if err := c.ReloadLogLevel(newConfig); err != nil {
 		return err
