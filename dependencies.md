@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Mon, 14 Dec 2026 16:17:21 UTC for commit [db2b6f9][0]._
+_Generated on Mon, 14 Dec 2026 17:50:45 UTC for commit [d80e31d][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/db2b6f930184e7c9d7f07c38a490d64879c2dc73
+[0]: https://github.com/cri-o/cri-o/commit/d80e31d7d98333e07323764053f6e2f149f3babf
 
 ## Outdated Dependencies
 
@@ -395,7 +395,7 @@ _Generated on Mon, 14 Dec 2026 16:17:21 UTC for commit [db2b6f9][0]._
 | github.com/keybase/go-keychain                                              | v0.0.1                                |                                    | false  | true             |
 | github.com/kisielk/errcheck                                                 | v1.5.0                                | v1.30.0                            | false  | true             |
 | github.com/kisielk/gotool                                                   | v1.0.0                                |                                    | false  | true             |
-| github.com/klauspost/compress                                               | v1.20.1                               | v1.21.0                            | false  | true             |
+| github.com/klauspost/compress                                               | v1.20.2                               | v1.21.0                            | false  | true             |
 | github.com/klauspost/pgzip                                                  | v1.2.6                                | v1.3.1                             | false  | true             |
 | github.com/knqyf263/go-plugin                                               | v0.9.0                                |                                    | false  | true             |
 | github.com/konsorten/go-windows-terminal-sequences                          | v1.0.1                                | v1.0.3                             | false  | true             |
@@ -607,7 +607,7 @@ _Generated on Mon, 14 Dec 2026 16:17:21 UTC for commit [db2b6f9][0]._
 | go.yaml.in/yaml/v2                                                          | v2.4.4                                | v2.4.5                             | false  | true             |
 | go.yaml.in/yaml/v3                                                          | v3.0.6                                |                                    | false  | true             |
 | go.yaml.in/yaml/v4                                                          | v4.0.0                                |                                    | false  | true             |
-| goa.design/goa/v3                                                           | v3.26.0                               | v3.37.0                            | false  | true             |
+| goa.design/goa/v3                                                           | v3.26.0                               | v3.37.1                            | false  | true             |
 | golang.org/x/crypto                                                         | v0.59.0                               | v0.61.0                            | false  | true             |
 | golang.org/x/crypto/openpgp                                                 | v0.1.0-deprecated                     |                                    | false  | true             |
 | golang.org/x/exp                                                            | v0.0.0-20261113113407-e3970619a1a4    | v0.0.0-20261211212107-2c960c75c82f | false  | true             |
@@ -628,8 +628,8 @@ _Generated on Mon, 14 Dec 2026 16:17:21 UTC for commit [db2b6f9][0]._
 | gonum.org/v1/gonum                                                          | v0.17.0                               |                                    | false  | true             |
 | google.golang.org/api                                                       | v0.280.0                              | v0.318.0                           | false  | true             |
 | google.golang.org/genproto                                                  | v0.0.0-20260319201613-d00831a3d3e7    | v0.0.0-20261208174415-ec42e8b014cb | false  | true             |
-| google.golang.org/genproto/googleapis/api                                   | v0.0.0-20261202194610-22e8acf14972    | v0.0.0-20261208174415-ec42e8b014cb | false  | true             |
-| google.golang.org/genproto/googleapis/rpc                                   | v0.0.0-20261202194610-22e8acf14972    | v0.0.0-20261208174415-ec42e8b014cb | false  | true             |
+| google.golang.org/genproto/googleapis/api                                   | v0.0.0-20261202194610-22e8acf14972    | v0.0.0-20261214173527-5f09e1c32006 | false  | true             |
+| google.golang.org/genproto/googleapis/rpc                                   | v0.0.0-20261202194610-22e8acf14972    | v0.0.0-20261214173527-5f09e1c32006 | false  | true             |
 | google.golang.org/grpc                                                      | v1.85.0                               | v1.86.0                            | true   | true             |
 | google.golang.org/protobuf                                                  | v1.36.12                              |                                    | true   | true             |
 | gopkg.in/alecthomas/kingpin.v2                                              | v2.2.6                                | v2.4.0                             | false  | true             |
