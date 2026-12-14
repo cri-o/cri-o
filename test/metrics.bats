@@ -88,23 +88,15 @@ function teardown() {
 	PORT=$(free_port)
 
 	# Command line flags (and the environment variables bound to them) win over
-	# the config files on reload, so set the initial default runtime in a
-	# drop-in instead to be able to change it below.
-	# CONTAINER_RUNTIMES is built from CONTAINER_DEFAULT_RUNTIME, so unset both
-	# and declare the runtime here, like create_runtime_with_allowed_annotation.
+	# the config files on reload. setup_crio writes the initial default runtime
+	# into the generated config, so start crio without the runtime variables to
+	# be able to change the default runtime below.
 	INITIAL_RUNTIME="$CONTAINER_DEFAULT_RUNTIME"
+	CONTAINER_ENABLE_METRICS=true CONTAINER_METRICS_PORT=$PORT setup_crio
 	unset CONTAINER_DEFAULT_RUNTIME
 	unset CONTAINER_RUNTIMES
-	cat << EOF > "$CRIO_CONFIG_DIR/000-initialRuntime.conf"
-[crio.runtime]
-default_runtime = "$INITIAL_RUNTIME"
-[crio.runtime.runtimes.$INITIAL_RUNTIME]
-runtime_path = "$RUNTIME_BINARY_PATH"
-runtime_root = "$RUNTIME_ROOT"
-runtime_type = "$RUNTIME_TYPE"
-EOF
-
-	CONTAINER_ENABLE_METRICS=true CONTAINER_METRICS_PORT=$PORT start_crio
+	CONTAINER_ENABLE_METRICS=true CONTAINER_METRICS_PORT=$PORT start_crio_no_setup
+	check_images
 
 	# Check that the default runtime metric is present
 	METRIC=$(curl -sf "http://localhost:$PORT/metrics" | grep "^container_runtime_crio_default_runtime{runtime=\"${INITIAL_RUNTIME}\"}")
