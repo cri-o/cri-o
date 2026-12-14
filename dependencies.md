@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Mon, 14 Dec 2026 17:50:45 UTC for commit [d80e31d][0]._
+_Generated on Mon, 14 Dec 2026 19:26:20 UTC for commit [ffe7145][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/d80e31d7d98333e07323764053f6e2f149f3babf
+[0]: https://github.com/cri-o/cri-o/commit/ffe71455c0914c256a312afd207b6fb40f438d06
 
 ## Outdated Dependencies
 
@@ -51,7 +51,7 @@ _Generated on Mon, 14 Dec 2026 17:50:45 UTC for commit [d80e31d][0]._
 | cloud.google.com/go/artifactregistry                                        | v1.20.0                               | v1.28.1                            | false  | true             |
 | cloud.google.com/go/asset                                                   | v1.22.1                               | v1.30.1                            | false  | true             |
 | cloud.google.com/go/assuredworkloads                                        | v1.13.0                               | v1.21.1                            | false  | true             |
-| cloud.google.com/go/auth                                                    | v0.20.0                               | v0.24.6                            | false  | true             |
+| cloud.google.com/go/auth                                                    | v0.20.0                               | v0.24.7                            | false  | true             |
 | cloud.google.com/go/auth/oauth2adapt                                        | v0.2.8                                | v0.3.1                             | false  | true             |
 | cloud.google.com/go/automl                                                  | v1.15.0                               | v1.23.1                            | false  | true             |
 | cloud.google.com/go/baremetalsolution                                       | v1.4.0                                | v1.12.1                            | false  | true             |
@@ -116,7 +116,7 @@ _Generated on Mon, 14 Dec 2026 17:50:45 UTC for commit [d80e31d][0]._
 | cloud.google.com/go/networkconnectivity                                     | v1.21.0                               | v1.31.0                            | false  | true             |
 | cloud.google.com/go/networkmanagement                                       | v1.23.0                               | v1.34.0                            | false  | true             |
 | cloud.google.com/go/networksecurity                                         | v0.11.0                               | v0.21.1                            | false  | true             |
-| cloud.google.com/go/notebooks                                               | v1.12.7                               | v1.20.1                            | false  | true             |
+| cloud.google.com/go/notebooks                                               | v1.12.7                               | v1.21.0                            | false  | true             |
 | cloud.google.com/go/optimization                                            | v1.7.7                                | v1.14.1                            | false  | true             |
 | cloud.google.com/go/orchestration                                           | v1.11.10                              | v1.19.1                            | false  | true             |
 | cloud.google.com/go/orgpolicy                                               | v1.15.1                               | v1.22.1                            | false  | true             |
@@ -627,7 +627,7 @@ _Generated on Mon, 14 Dec 2026 17:50:45 UTC for commit [d80e31d][0]._
 | golang.org/x/xerrors                                                        | v0.0.0-20200804184101-5ec99f83aff1    | v0.0.0-20240903120638-7835f813f4da | false  | true             |
 | gonum.org/v1/gonum                                                          | v0.17.0                               |                                    | false  | true             |
 | google.golang.org/api                                                       | v0.280.0                              | v0.318.0                           | false  | true             |
-| google.golang.org/genproto                                                  | v0.0.0-20260319201613-d00831a3d3e7    | v0.0.0-20261208174415-ec42e8b014cb | false  | true             |
+| google.golang.org/genproto                                                  | v0.0.0-20260319201613-d00831a3d3e7    | v0.0.0-20261214173527-5f09e1c32006 | false  | true             |
 | google.golang.org/genproto/googleapis/api                                   | v0.0.0-20261202194610-22e8acf14972    | v0.0.0-20261214173527-5f09e1c32006 | false  | true             |
 | google.golang.org/genproto/googleapis/rpc                                   | v0.0.0-20261202194610-22e8acf14972    | v0.0.0-20261214173527-5f09e1c32006 | false  | true             |
 | google.golang.org/grpc                                                      | v1.85.0                               | v1.86.0                            | true   | true             |
