@@ -838,12 +838,12 @@ func (c *criContainer) GetLabels() map[string]string {
 }
 
 func (c *criContainer) GetAnnotations() map[string]string {
-	return c.GetSpec().Annotations
+	return maps.Clone(c.GetSpec().Annotations)
 }
 
 func (c *criContainer) GetArgs() []string {
 	if p := c.GetSpec().Process; p != nil {
-		return api.DupStringSlice(p.Args)
+		return slices.Clone(p.Args)
 	}
 
 	return nil
@@ -851,7 +851,7 @@ func (c *criContainer) GetArgs() []string {
 
 func (c *criContainer) GetEnv() []string {
 	if p := c.GetSpec().Process; p != nil {
-		return api.DupStringSlice(p.Env)
+		return slices.Clone(p.Env)
 	}
 
 	return nil
