@@ -5,10 +5,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/sirupsen/logrus"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/sirupsen/logrus"
 	"github.com/urfave/cli/v2"
 
 	"github.com/cri-o/cri-o/internal/criocli"
@@ -189,10 +188,13 @@ pause_command = "/pause-from-file"
 
 			// Reloading validates the default runtime, which is looked up in PATH.
 			binDir := GinkgoT().TempDir()
-			Expect(os.WriteFile(filepath.Join(binDir, "crun"), []byte("#!/bin/sh\nexit 0\n"), 0o700)).To(Succeed())
+			Expect(
+				os.WriteFile(filepath.Join(binDir, "crun"), []byte("#!/bin/sh\nexit 0\n"), 0o700),
+			).To(Succeed())
 			GinkgoT().Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 			level := logrus.GetLevel()
+
 			DeferCleanup(func() { logrus.SetLevel(level) })
 
 			app.Flags, app.Metadata, err = criocli.GetFlagsAndMetadata()
