@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/opencontainers/runtime-tools/generate"
-	"go.podman.io/storage/pkg/mount"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 
 	"github.com/cri-o/cri-o/internal/factory/container"
@@ -396,14 +395,9 @@ func TestAddOCIBindsRROMountsError(t *testing.T) {
 			t.Parallel()
 
 			if tc.requiresSharedMount {
-				mountInfos, err := mount.GetMounts()
-				if err != nil {
-					t.Fatalf("Failed to get mount info: %v", err)
-				}
-
 				// Some test environments (e.g. running unit tests inside a container) do not have
 				// shared mounts, so skip in those environments.
-				if err := ensureShared(tc.given.GetHostPath(), mountInfos); err != nil {
+				if err := ensureShared(tc.given.GetHostPath()); err != nil {
 					t.Skipf("skipping: %v", err)
 				}
 			}
