@@ -28,14 +28,16 @@ func (s *Server) UpdatePodSandboxResources(
 		)
 	}
 
-	// Persist the update so that the pod snapshot handed to NRI plugins
-	// connecting afterwards carries the resized resources.
-	sb.SetPodLinuxOverheadAndResources(req.GetOverhead(), req.GetResources())
-
 	err = s.nri.updatePodSandbox(ctx, sb, req.GetOverhead(), req.GetResources())
 	if err != nil {
 		return nil, err
 	}
+
+	// Persist the update only once the NRI plugins have accepted it, so a
+	// rejected update leaves the sandbox holding the previously applied
+	// values. The stored values are what late-connecting plugins are
+	// synchronized with, so they now carry the last accepted resize.
+	sb.SetPodLinuxOverheadAndResources(req.GetOverhead(), req.GetResources())
 
 	return &types.UpdatePodSandboxResourcesResponse{}, nil
 }
