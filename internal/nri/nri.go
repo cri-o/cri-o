@@ -39,8 +39,19 @@ type API interface {
 	// RunPodSandbox relays pod creation events to NRI.
 	RunPodSandbox(context.Context, PodSandbox) error
 
-	// UpdatePodSandbox relays the corresponding request to the plugins.
-	UpdatePodSandbox(context.Context, PodSandbox, *nri.LinuxResources, *nri.LinuxResources) error
+	// UpdatePodSandbox relays the corresponding request to the plugins. If
+	// the plugins accept the request, apply is called to store the accepted
+	// values. It runs while the NRI lock is still held, the same lock that
+	// serializes plugin synchronization, so a plugin synchronizing with the
+	// runtime sees either the previous or the updated values, never a stale
+	// snapshot.
+	UpdatePodSandbox(
+		context.Context,
+		PodSandbox,
+		*nri.LinuxResources,
+		*nri.LinuxResources,
+		func(),
+	) error
 
 	// StopPodSandbox relays pod shutdown events to NRI.
 	StopPodSandbox(context.Context, PodSandbox) error
@@ -190,8 +201,13 @@ func (l *local) UpdatePodSandbox(
 	ctx context.Context,
 	pod PodSandbox,
 	overhead, resources *nri.LinuxResources,
+	apply func(),
 ) error {
 	if !l.IsEnabled() {
+		// Without NRI there is no plugin that could reject the request, so
+		// the accepted values can be applied right away.
+		apply()
+
 		return nil
 	}
 
@@ -204,9 +220,16 @@ func (l *local) UpdatePodSandbox(
 		LinuxResources:         resources,
 	}
 
-	_, err := l.nri.UpdatePodSandbox(ctx, request)
+	if _, err := l.nri.UpdatePodSandbox(ctx, request); err != nil {
+		return err
+	}
 
-	return err
+	// Apply the accepted values while the lock is still held. The lock also
+	// serializes plugin synchronization, so storing the values outside of it
+	// would let a plugin synchronizing in between observe a stale snapshot.
+	apply()
+
+	return nil
 }
 
 func (l *local) StopPodSandbox(ctx context.Context, pod PodSandbox) error {
