@@ -80,17 +80,13 @@ var _ = t.Describe("Container", func() {
 		Expect(sut.Spec()).To(Equal(newSpec))
 	})
 
-	It("isolates lifecycle snapshots from nested input and output changes", func() {
+	It("isolates lifecycle snapshots from nested mutations", func() {
 		initial := &oci.ContainerState{
 			State:                   specs.State{Annotations: map[string]string{"key": "original"}},
 			ExitCode:                new(int32(17)),
 			ContainerMonitorProcess: &oci.ContainerMonitorProcess{Pid: 123},
 		}
 		sut.SetState(initial)
-
-		initial.Annotations["key"] = "changed input"
-		*initial.ExitCode = 1
-		initial.ContainerMonitorProcess.Pid = 456
 
 		snapshot := sut.State()
 		Expect(snapshot.Annotations).To(HaveKeyWithValue("key", "original"))

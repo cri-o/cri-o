@@ -322,7 +322,7 @@ func (r *runtimeOCI) CreateContainer(
 		defer close(ch)
 
 		var si *syncInfo
-		if err := json.NewDecoder(parentPipe).Decode(&si); err != nil {
+		if err = json.NewDecoder(parentPipe).Decode(&si); err != nil {
 			ch <- syncStruct{err: err}
 
 			return
@@ -365,12 +365,17 @@ func (r *runtimeOCI) CreateContainer(
 		return errors.New("create container timeout")
 	}
 
-	monitor, err := r.getConmonProcess(c)
-	if err != nil {
+	// Save the PID to verify subsequent calls against the original process.
+	if err := c.setInitPid(pid); err != nil {
 		return err
 	}
 
-	if err := c.setInitProcess(pid, monitor); err != nil {
+	monitor, err := r.getConmonProcess(c)
+	c.updateState(func(state *ContainerState) {
+		state.ContainerMonitorProcess = monitor
+	})
+
+	if err != nil {
 		return err
 	}
 
@@ -1322,7 +1327,7 @@ func (r *runtimeOCI) UpdateContainerStatus(ctx context.Context, c *Container) er
 			return nil, true, nil
 		}
 
-		// Decode only runtime fields so a refresh cannot overwrite CRI-O's exit reason.
+		// Decode into a separate value and publish only the fields refreshed by the runtime.
 		snapshot := c.State()
 
 		state := runtimeState{State: snapshot.State, Created: snapshot.Created}

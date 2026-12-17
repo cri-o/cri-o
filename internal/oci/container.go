@@ -20,7 +20,6 @@ import (
 	"github.com/sirupsen/logrus"
 	"go.podman.io/common/pkg/signal"
 	"go.podman.io/storage/pkg/idtools"
-	"go.podman.io/storage/pkg/ioutils"
 	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 	"k8s.io/apimachinery/pkg/fields"
@@ -45,11 +44,8 @@ var (
 
 // Container represents a runtime container.
 //
-// stateMu prevents data races on state and created. Consistency across
-// lifecycle operations requires separate coordination. Holding stateMu can
-// block any container operation that accesses state. Use it only for
-// in-memory work that completes immediately. Release it before runtime calls,
-// I/O, or waits.
+// stateMu protects in-memory state access. Use opLock to coordinate
+// runtime operations and release stateMu before runtime calls or I/O.
 type Container struct {
 	criContainer   *types.Container
 	volumes        []ContainerVolume
@@ -69,8 +65,7 @@ type Container struct {
 	conmonCgroupfsPath string
 	crioAnnotations    fields.Set
 	state              *ContainerState
-	stateMu            sync.RWMutex // Protects state and created independently of runtime commands.
-	stateFileMu        sync.Mutex   // Orders snapshots and their writes to state.json.
+	stateMu            sync.RWMutex // Protects state independently of runtime commands.
 	opLock             sync.RWMutex // Serializes runtime operations.
 	metaLock           sync.RWMutex // For handling the internal oci.Container metadata. Currently only used for Spec and Resources fields
 	spec               *specs.Spec
@@ -400,20 +395,6 @@ func (c *Container) FromDisk() error {
 	return nil
 }
 
-// ToDisk writes the current container state to state.json.
-func (c *Container) ToDisk() error {
-	c.stateFileMu.Lock()
-	defer c.stateFileMu.Unlock()
-
-	// Wait for runtime updates before the snapshot, then release opLock before I/O.
-	state, err := json.Marshal(c.StateWithOpLock())
-	if err != nil {
-		return err
-	}
-
-	return ioutils.AtomicWriteFile(c.StatePath(), append(state, '\n'), 0o644)
-}
-
 // SetInitPid initializes the InitPid and InitStartTime for the container state
 // given a PID.
 // These values should be set once, and not changed again.
@@ -438,12 +419,11 @@ func (cstate *ContainerState) SetInitPid(pid int) error {
 	return nil
 }
 
-// setInitProcess publishes the verified process identities together.
-func (c *Container) setInitProcess(pid int, monitor *ContainerMonitorProcess) error {
+// setInitPid publishes the verified init PID and its start time together.
+func (c *Container) setInitPid(pid int) error {
 	var process ContainerState
-	if err := process.SetInitPid(pid); err != nil {
-		return err
-	}
+
+	err := process.SetInitPid(pid)
 
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
@@ -459,9 +439,7 @@ func (c *Container) setInitProcess(pid int, monitor *ContainerMonitorProcess) er
 	c.state.InitPid = process.InitPid
 	c.state.InitStartTime = process.InitStartTime
 
-	c.state.ContainerMonitorProcess = monitor
-
-	return nil
+	return err
 }
 
 // StatePath returns the containers state.json path.
@@ -583,23 +561,16 @@ func (c *Container) Metadata() *types.ContainerMetadata {
 
 // State returns a detached snapshot, or nil if no state has been initialized.
 func (c *Container) State() *ContainerState {
-	snapshot, ok := c.stateSnapshot()
-	if !ok {
-		return nil
-	}
-
-	return &snapshot
-}
-
-func (c *Container) stateSnapshot() (ContainerState, bool) {
 	c.stateMu.RLock()
 	defer c.stateMu.RUnlock()
 
 	if c.state == nil {
-		return ContainerState{}, false
+		return nil
 	}
 
-	return c.state.clone(), true
+	snapshot := c.state.clone()
+
+	return &snapshot
 }
 
 // StateWithOpLock waits for runtime operations before returning a detached
@@ -686,17 +657,11 @@ func (c *Container) IDMappings() *idtools.IDMappings {
 
 // SetCreated sets the created flag to true once container is created.
 func (c *Container) SetCreated() {
-	c.stateMu.Lock()
-	defer c.stateMu.Unlock()
-
 	c.created = true
 }
 
 // Created returns whether the container was created successfully.
 func (c *Container) Created() bool {
-	c.stateMu.RLock()
-	defer c.stateMu.RUnlock()
-
 	return c.created
 }
 
@@ -707,7 +672,7 @@ func (c *Container) SetStartFailed(err error) {
 
 	c.updateState(func(state *ContainerState) {
 		state.Finished, state.Started = state.Created, state.Created
-		if err != nil && !state.SeccompKilled {
+		if err != nil {
 			state.Error = err.Error()
 		}
 	})

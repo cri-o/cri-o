@@ -338,7 +338,7 @@ func (r *runtimeVM) CreateContainer(
 		// Create the container
 		if resp, err := r.task.Create(taskCtx, request); err != nil {
 			createdCh <- errdefs.FromGRPC(err)
-		} else if err := c.setInitProcess(int(resp.GetPid()), nil); err != nil {
+		} else if err := c.setInitPid(int(resp.GetPid())); err != nil {
 			createdCh <- err
 		}
 
@@ -484,7 +484,8 @@ func (r *runtimeVM) StartContainer(ctx context.Context, c *Container) error {
 		state.Started = time.Now()
 	})
 
-	// Wait for the container to exit and notify the server's exit monitor.
+	// Spawn a goroutine waiting for the container to terminate. Once it
+	// happens, the container status is retrieved to be updated.
 	go func() {
 		resp, err := r.wait(c.ID(), "")
 		// A closed connection means the shim is gone.
@@ -511,12 +512,13 @@ func (r *runtimeVM) StartContainer(ctx context.Context, c *Container) error {
 			// Nothing else will record the exit of a container whose shim died.
 			r.markStoppedByDeadShim(c)
 		} else {
-			// Record the confirmed exit before notifying the server. A later
-			// status refresh can time out while the shim creates a sibling.
-			exitCode := int32(resp.GetExitStatus())
-			updateVMContainerState(c, exitCode, func(state *ContainerState) {
+			// The wait already confirmed the exit. Record it before the status
+			// refresh below: the refresh can time out, for example while a
+			// sibling create holds the shim's lock, and CRI must not keep
+			// reporting the exited container as running.
+			c.updateState(func(state *ContainerState) {
 				state.Status = ContainerStateStopped
-				state.ExitCode = &exitCode
+				state.ExitCode = new(int32(resp.GetExitStatus()))
 
 				if exitedAt := resp.GetExitedAt(); exitedAt != nil {
 					state.Finished = exitedAt.AsTime()
@@ -526,24 +528,27 @@ func (r *runtimeVM) StartContainer(ctx context.Context, c *Container) error {
 			})
 		}
 
+		// create a file on the exitsDir so that cri-o server can detect it
 		path := filepath.Join(r.exitsPath+"/", c.ID())
-		fileErr := os.WriteFile(path, []byte("Exited"), 0o644)
-		c.opLock.Unlock()
-
-		if fileErr != nil {
+		if fileErr := os.WriteFile(path, []byte("Exited"), 0o644); fileErr != nil {
 			log.Warnf(ctx, "Unable to write exit file %v", fileErr)
 		}
+		c.opLock.Unlock()
 
-		switch {
-		case shimGone:
+		if shimGone {
+			// Release what the dead shim left behind. Nothing retries it from
+			// here, so a failure is only logged.
 			if err := r.cleanupAfterDeadShim(ctx, c); err != nil {
 				log.Warnf(ctx, "Clean up after dead shim for container %s: %v", c.ID(), err)
 			}
-		case fileErr != nil:
-			// The exit monitor refreshes status after a successful marker write.
-			if err := r.UpdateContainerStatus(context.WithoutCancel(ctx), c); err != nil {
-				log.Warnf(ctx, "Error updating container status %v", err)
-			}
+
+			return
+		}
+
+		// The start request is over once the container runs, so its context must
+		// not bound the status refresh which follows the exit.
+		if err1 := r.updateContainerStatus(context.WithoutCancel(ctx), c); err1 != nil {
+			log.Warnf(ctx, "Error updating container status %v", err1)
 		}
 	}()
 
@@ -1577,7 +1582,14 @@ func (r *runtimeVM) updateContainerStatus(ctx context.Context, c *Container) err
 	status, known := containerStateFromTaskStatus(response.GetStatus())
 	exitCode := int32(response.GetExitStatus())
 
-	updateVMContainerState(c, exitCode, func(state *ContainerState) {
+	oomKilled := false
+
+	if exitCode != 0 {
+		_, err := os.Stat(filepath.Join(c.bundlePath, "oom"))
+		oomKilled = err == nil
+	}
+
+	c.updateState(func(state *ContainerState) {
 		if known {
 			state.Status = status
 		}
@@ -1594,32 +1606,15 @@ func (r *runtimeVM) updateContainerStatus(ctx context.Context, c *Container) err
 		}
 
 		state.Pid = int(response.GetPid())
-	})
-
-	return nil
-}
-
-// updateVMContainerState publishes the shim's OOM marker together with the exit fields.
-func updateVMContainerState(c *Container, exitCode int32, update func(*ContainerState)) {
-	oomKilled := false
-
-	if exitCode != 0 {
-		_, err := os.Stat(filepath.Join(c.BundlePath(), "oom"))
-		oomKilled = err == nil
-	}
-
-	var newOOM bool
-
-	c.updateState(func(state *ContainerState) {
-		update(state)
-		newOOM = oomKilled && !state.OOMKilled
 		state.OOMKilled = state.OOMKilled || oomKilled
 	})
 
-	if newOOM {
+	if oomKilled {
 		metrics.Instance().MetricContainersOOMTotalInc()
 		metrics.Instance().MetricContainersOOMCountTotalInc(c.Name())
 	}
+
+	return nil
 }
 
 func (r *runtimeVM) restoreContainerIO(
@@ -2015,7 +2010,7 @@ func (r *runtimeVM) IsContainerAlive(ctx context.Context, c *Container) (bool, e
 	// there is nothing to ask, but a container CRI-O already recorded as stopped
 	// is not alive.
 	if r.task == nil {
-		if c.Status() == ContainerStateStopped {
+		if c.StateWithOpLock().Status == ContainerStateStopped {
 			return false, nil
 		}
 

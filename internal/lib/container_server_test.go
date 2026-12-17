@@ -3,12 +3,16 @@ package lib_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/opencontainers/runtime-spec/specs-go"
 	"go.uber.org/mock/gomock"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 
@@ -16,6 +20,8 @@ import (
 	"github.com/cri-o/cri-o/internal/lib"
 	"github.com/cri-o/cri-o/internal/oci"
 	libconfig "github.com/cri-o/cri-o/pkg/config"
+	runnerMock "github.com/cri-o/cri-o/test/mocks/cmdrunner"
+	"github.com/cri-o/cri-o/utils/cmdrunner"
 )
 
 // The actual test suite.
@@ -779,6 +785,86 @@ var _ = t.Describe("ContainerServer", func() {
 	})
 
 	t.Describe("ContainerStateToDisk", func() {
+		It("waits for refresh while cached reads continue", func() {
+			dir := GinkgoT().TempDir()
+			c, err := oci.NewContainer("container-id", "container-name", dir, "",
+				nil, nil, nil, "", nil, nil, "", &types.ContainerMetadata{},
+				"sandbox-id", false, false, false, "", dir, time.Now(), "")
+			Expect(err).ToNot(HaveOccurred())
+			c.SetState(&oci.ContainerState{State: specs.State{Status: oci.ContainerStateCreated}})
+
+			mockRuntimeInLibConfig()
+
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+
+			runner := runnerMock.NewMockCommandRunner(mockCtrl)
+			cmdrunner.SetMocked(runner)
+
+			defer cmdrunner.ResetPrependedCmd()
+
+			var calls sync.WaitGroup
+			defer calls.Wait()
+			defer unblock()
+
+			runner.EXPECT().
+				Command(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ string, _ ...string) *exec.Cmd {
+					close(entered)
+					<-release
+
+					return exec.Command(
+						"/usr/bin/printf",
+						"%s",
+						`{"status":"running","pid":123,"created":"2025-03-04T12:00:00Z"}`,
+					)
+				})
+
+			refreshed := make(chan error, 1)
+
+			calls.Go(func() {
+				refreshed <- sut.Runtime().UpdateContainerStatus(ctx, c)
+			})
+
+			Eventually(entered).WithTimeout(time.Second).Should(BeClosed())
+
+			observed := make(chan *oci.ContainerState, 1)
+
+			calls.Go(func() {
+				c.SetSeccompKilled("Used forbidden syscalls: chmod")
+
+				observed <- c.State()
+			})
+
+			var snapshot *oci.ContainerState
+			Eventually(observed).WithTimeout(time.Second).Should(Receive(&snapshot))
+			Expect(snapshot.Status).To(BeEquivalentTo(oci.ContainerStateCreated))
+
+			persisted := make(chan error, 1)
+
+			calls.Go(func() {
+				persisted <- sut.ContainerStateToDisk(ctx, c)
+			})
+
+			Consistently(persisted, 100*time.Millisecond).ShouldNot(Receive())
+
+			unblock()
+			Eventually(refreshed).WithTimeout(time.Second).Should(Receive(Succeed()))
+			Eventually(persisted).WithTimeout(time.Second).Should(Receive(Succeed()))
+
+			data, err := os.ReadFile(c.StatePath())
+			Expect(err).ToNot(HaveOccurred())
+
+			var persistedState oci.ContainerState
+			Expect(json.Unmarshal(data, &persistedState)).To(Succeed())
+			Expect(persistedState.Status).To(BeEquivalentTo(oci.ContainerStateRunning))
+			Expect(persistedState.Pid).To(Equal(123))
+			Expect(persistedState.Created).To(Equal(time.Date(2025, 3, 4, 12, 0, 0, 0, time.UTC)))
+			Expect(persistedState.SeccompKilled).To(BeTrue())
+			Expect(persistedState.Error).To(Equal("Used forbidden syscalls: chmod"))
+		})
+
 		It("should fail when state path invalid", func() {
 			// Given
 			container, err := oci.NewContainer(containerID, "", "", "",

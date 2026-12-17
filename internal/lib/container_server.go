@@ -18,6 +18,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"go.podman.io/common/pkg/hooks"
 	cstorage "go.podman.io/storage"
+	"go.podman.io/storage/pkg/ioutils"
 	cmount "go.podman.io/storage/pkg/mount"
 	"go.podman.io/storage/pkg/truncindex"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
@@ -870,7 +871,16 @@ func (c *ContainerServer) ContainerStateToDiskWithUpdate(
 // ContainerStateToDisk writes the container's state information to a JSON file
 // on disk.
 func (c *ContainerServer) ContainerStateToDisk(ctx context.Context, ctr *oci.Container) error {
-	return ctr.ToDisk()
+	jsonSource, err := ioutils.NewAtomicFileWriter(ctr.StatePath(), 0o644)
+	if err != nil {
+		return err
+	}
+
+	defer jsonSource.Close()
+
+	enc := json.NewEncoder(jsonSource)
+
+	return enc.Encode(ctr.StateWithOpLock())
 }
 
 // ReserveContainerName holds a name for a container that is being created.
