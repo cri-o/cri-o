@@ -83,6 +83,72 @@ func generateContainerMemoryMetrics(ctr *oci.Container, mem *cgroups.MemoryStats
 			},
 		},
 		{
+			desc: containerMemoryFileDirtyBytes,
+			valueFunc: func() metricValues {
+				return metricValues{
+					{
+						value:      mem.Stats["file_dirty"],
+						metricType: types.MetricType_GAUGE,
+					},
+				}
+			},
+		},
+		{
+			desc: containerMemoryFileWritebackBytes,
+			valueFunc: func() metricValues {
+				return metricValues{
+					{
+						value:      mem.Stats["file_writeback"],
+						metricType: types.MetricType_GAUGE,
+					},
+				}
+			},
+		},
+		{
+			desc: containerMemoryPgscanTotal,
+			valueFunc: func() metricValues {
+				return metricValues{
+					{
+						value:      mem.Stats["pgscan"],
+						metricType: types.MetricType_COUNTER,
+					},
+				}
+			},
+		},
+		{
+			desc: containerMemoryPgstealTotal,
+			valueFunc: func() metricValues {
+				return metricValues{
+					{
+						value:      mem.Stats["pgsteal"],
+						metricType: types.MetricType_COUNTER,
+					},
+				}
+			},
+		},
+		{
+			desc: containerMemoryWorkingsetRefaultAnonTotal,
+			valueFunc: func() metricValues {
+				return metricValues{
+					{
+						value:      mem.Stats["workingset_refault_anon"],
+						metricType: types.MetricType_COUNTER,
+					},
+				}
+			},
+		},
+		{
+			desc: containerMemoryWorkingsetRefaultFileTotal,
+			valueFunc: func() metricValues {
+				return metricValues{
+					{
+						value:      mem.Stats["workingset_refault_file"],
+						metricType: types.MetricType_COUNTER,
+					},
+				}
+			},
+		},
+		{
 			desc: containerMemoryFailuresTotal,
 			valueFunc: func() metricValues {
 				metrics := make([]metricValue, 0, 4)
