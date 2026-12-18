@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"syscall"
 	"time"
 
@@ -85,6 +87,15 @@ func (c *crioClientImpl) doGetRequest(ctx context.Context, path string) ([]byte,
 		return nil, fmt.Errorf("read body: %w", err)
 	}
 
+	// The server answers failures with a plain text message. Without this
+	// check callers would parse it as the payload they asked for, which fails
+	// with an unhelpful error for JSON or prints the message as TOML.
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, fmt.Errorf(
+			"get %s: %s: %s", path, resp.Status, strings.TrimSpace(string(body)),
+		)
+	}
+
 	return body, nil
 }
 
@@ -109,7 +120,7 @@ func (c *crioClientImpl) ContainerInfo(
 	ctx context.Context,
 	id string,
 ) (*types.ContainerInfo, error) {
-	body, err := c.doGetRequest(ctx, server.InspectContainersEndpoint+"/"+id)
+	body, err := c.doGetRequest(ctx, server.InspectContainersEndpoint+"/"+url.PathEscape(id))
 	if err != nil {
 		return nil, err
 	}
