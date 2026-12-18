@@ -22,6 +22,14 @@ func (s *Server) StartContainer(
 	ctx, span := log.StartSpan(ctx)
 	defer span.End()
 
+	shutdownCtx, shutdownRelease, err := s.shutdownNotifier.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer shutdownRelease()
+
+	ctx = shutdownCtx
+
 	log.Infof(ctx, "Starting container: %s", req.GetContainerId())
 
 	c, err := s.GetContainerFromShortID(ctx, req.GetContainerId())
@@ -48,12 +56,15 @@ func (s *Server) StartContainer(
 			&lib.ContainerCheckpointOptions{},
 		)
 		if err != nil {
-			ociContainer, err1 := s.GetContainerFromShortID(ctx, c.ID())
+			cleanupCtx, cleanupCancel := cleanupContext(ctx)
+			defer cleanupCancel()
+
+			ociContainer, err1 := s.GetContainerFromShortID(cleanupCtx, c.ID())
 			if err1 != nil {
 				return nil, fmt.Errorf("failed to find container %s: %w", c.ID(), err1)
 			}
 
-			s.ReleaseContainerName(ctx, ociContainer.Name())
+			s.ReleaseContainerName(cleanupCtx, ociContainer.Name())
 
 			sb, err2 := s.LookupSandbox(c.Sandbox())
 			if err2 != nil {
@@ -65,14 +76,14 @@ func (s *Server) StartContainer(
 
 			runtimeSvc, err2 := s.StorageRuntimeServer(sb)
 			if err2 == nil {
-				err2 = runtimeSvc.DeleteContainer(ctx, c.ID())
+				err2 = runtimeSvc.DeleteContainer(cleanupCtx, c.ID())
 			}
 
 			if err2 != nil {
 				log.Warnf(ctx, "Failed to cleanup container directory: %v", err2)
 			}
 
-			s.removeContainer(ctx, ociContainer)
+			s.removeContainer(cleanupCtx, ociContainer)
 
 			return nil, err
 		}
@@ -92,6 +103,9 @@ func (s *Server) StartContainer(
 	hooks := s.hooksRetriever.Get(ctx, sandbox.RuntimeHandler(), sandbox.Annotations())
 
 	defer func() {
+		cleanupCtx, cleanupCancel := cleanupContext(ctx)
+		defer cleanupCancel()
+
 		// if the call to StartContainer fails below we still want to fill
 		// some fields of a container status. In particular, we're going to
 		// adjust container started/finished time and set an error to be
@@ -100,27 +114,27 @@ func (s *Server) StartContainer(
 			c.SetStartFailed(retErr)
 
 			if hooks != nil {
-				if err := hooks.PreStop(ctx, c, sandbox); err != nil {
+				if err := hooks.PreStop(cleanupCtx, c, sandbox); err != nil {
 					log.Warnf(ctx, "Failed to run pre-stop hook for container %q: %v", c.ID(), err)
 				}
 			}
 
-			if err := s.nri.stopContainer(ctx, sandbox, c); err != nil {
+			if err := s.nri.stopContainer(cleanupCtx, sandbox, c); err != nil {
 				log.Warnf(ctx, "NRI stop failed for container %q: %v", c.ID(), err)
 			}
 
 			// The start failed, so kill the container right away instead of
 			// waiting for a graceful stop until the request times out.
-			if err := s.removeContainerInPod(ctx, sandbox, c, 0); err != nil {
+			if err := s.removeContainerInPod(cleanupCtx, sandbox, c, 0); err != nil {
 				log.Warnf(ctx, "Failed to delete container in runtime %s: %v", c.ID(), err)
 			} else {
 				// RemoveContainer will not find the container any more,
 				// so close its seccomp notifier here.
-				s.removeSeccompNotifier(ctx, c)
+				s.removeSeccompNotifier(cleanupCtx, c)
 			}
 		}
 
-		if err := s.ContainerStateToDiskWithUpdate(ctx, c); err != nil {
+		if err := s.ContainerStateToDiskWithUpdate(cleanupCtx, c); err != nil {
 			log.Warnf(ctx, "Unable to write containers %s state to disk: %v", c.ID(), err)
 		}
 	}()

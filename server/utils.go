@@ -131,6 +131,11 @@ func getDecryptionKeys(keysPath string) (*encconfig.DecryptConfig, error) {
 	return encconfig.InitDecryption(sortedDc).DecryptConfig, nil
 }
 
+// cleanupContext starts a fresh rollback budget, including cleanup of cached work.
+func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+}
+
 func isContextError(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }

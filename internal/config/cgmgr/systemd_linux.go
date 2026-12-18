@@ -3,6 +3,7 @@
 package cgmgr
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path"
@@ -162,6 +163,7 @@ func (m *SystemdManager) RemoveContainerCgManager(containerID string) {
 // that cri-o is responsible for cleaning up upon the container's death.
 // Systemd takes care of this cleaning for us, so return an empty string.
 func (m *SystemdManager) MoveConmonToCgroup(
+	ctx context.Context,
 	cid, cgroupParent, conmonCgroup string,
 	pid int,
 	resources *rspec.LinuxResources,
@@ -226,6 +228,7 @@ func (m *SystemdManager) MoveConmonToCgroup(
 	logrus.Debugf("Running conmon under slice %s and unitName %s", cgroupParent, conmonUnitName)
 
 	if err := utils.RunUnderSystemdScope(
+		ctx,
 		m.dbusMgr,
 		pid,
 		cgroupParent,

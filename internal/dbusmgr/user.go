@@ -5,6 +5,7 @@ package dbusmgr
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -20,19 +21,19 @@ import (
 )
 
 // newUserSystemdDbus creates a connection for systemd user-instance.
-func newUserSystemdDbus() (*systemdDbus.Conn, error) {
-	addr, err := DetectUserDbusSessionBusAddress()
+func newUserSystemdDbus(ctx context.Context) (*systemdDbus.Conn, error) {
+	addr, err := detectUserDbusSessionBusAddress(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	uid, err := DetectUID()
+	uid, err := detectUID(ctx)
 	if err != nil {
 		return nil, err
 	}
 
 	return systemdDbus.NewConnection(func() (*dbus.Conn, error) {
-		conn, err := dbus.Dial(addr)
+		conn, err := dbus.Dial(addr, dbus.WithContext(ctx))
 		if err != nil {
 			return nil, fmt.Errorf("error while dialing %q: %w", addr, err)
 		}
@@ -71,11 +72,16 @@ func newUserSystemdDbus() (*systemdDbus.Conn, error) {
 //
 // Otherwise returns os.Getuid() .
 func DetectUID() (int, error) {
+	return detectUID(context.Background())
+}
+
+func detectUID(ctx context.Context) (int, error) {
 	if !userns.RunningInUserNS() {
 		return os.Getuid(), nil
 	}
 
-	b, err := cmdrunner.Command("busctl", "--user", "--no-pager", "status").CombinedOutput()
+	b, err := cmdrunner.CommandContext(ctx, "busctl", "--user", "--no-pager", "status").
+		CombinedOutput()
 	if err != nil {
 		return -1, fmt.Errorf(
 			"could not execute `busctl --user --no-pager status`: %q: %w",
@@ -110,6 +116,10 @@ func DetectUID() (int, error) {
 // Otherwise returns "unix:path=$XDG_RUNTIME_DIR/bus" if $XDG_RUNTIME_DIR/bus exists.
 // Otherwise parses the value from `systemctl --user show-environment` .
 func DetectUserDbusSessionBusAddress() (string, error) {
+	return detectUserDbusSessionBusAddress(context.Background())
+}
+
+func detectUserDbusSessionBusAddress(ctx context.Context) (string, error) {
 	if env := os.Getenv("DBUS_SESSION_BUS_ADDRESS"); env != "" {
 		return env, nil
 	}
@@ -123,7 +133,7 @@ func DetectUserDbusSessionBusAddress() (string, error) {
 		}
 	}
 
-	b, err := cmdrunner.Command("systemctl", "--user", "--no-pager", "show-environment").
+	b, err := cmdrunner.CommandContext(ctx, "systemctl", "--user", "--no-pager", "show-environment").
 		CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf(

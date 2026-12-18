@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,7 +30,9 @@ func moveSelfToCgroup(cgroup string) error {
 
 	unitName := fmt.Sprintf("crio-pull-image-%d.scope", os.Getpid())
 
+	// The reexec has no caller context; the parent kills it on cancellation.
 	return utils.RunUnderSystemdScope(
+		context.Background(),
 		dbusmgr.NewDbusConnManager(unshare.IsRootless()),
 		os.Getpid(),
 		slice,

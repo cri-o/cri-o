@@ -1,6 +1,7 @@
 package oci
 
 import (
+	"context"
 	"os"
 	"syscall"
 
@@ -14,7 +15,12 @@ import (
 
 const InfraContainerName = "POD"
 
-func (r *runtimeOCI) createContainerPlatform(c *Container, cgroupParent string, pid int) error {
+func (r *runtimeOCI) createContainerPlatform(
+	ctx context.Context,
+	c *Container,
+	cgroupParent string,
+	pid int,
+) error {
 	g := generate.NewFromSpec(
 		&rspec.Spec{
 			Linux: &rspec.Linux{
@@ -44,7 +50,7 @@ func (r *runtimeOCI) createContainerPlatform(c *Container, cgroupParent string, 
 
 	// Move conmon to specified cgroup
 	conmonCgroupfsPath, err := r.config.CgroupManager().
-		MoveConmonToCgroup(c.ID(), cgroupParent, r.handler.MonitorCgroup, pid, g.Config.Linux.Resources)
+		MoveConmonToCgroup(ctx, c.ID(), cgroupParent, r.handler.MonitorCgroup, pid, g.Config.Linux.Resources)
 	if err != nil {
 		return err
 	}
