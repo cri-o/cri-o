@@ -37,7 +37,47 @@ func (s *Server) DeleteOrphanedImageVolumes(ctx context.Context, imageVolumes ma
 	s.deleteOrphanedImageVolumes(ctx, imageVolumes)
 }
 
+// PullImageWaiters returns the number of callers waiting for in-progress
+// pulls of the image.
+func (s *Server) PullImageWaiters(image string) int {
+	s.pullOperationsLock.Lock()
+	defer s.pullOperationsLock.Unlock()
+
+	waiters := 0
+
+	for pullArgs, pullOp := range s.pullOperationsInProgress {
+		if pullArgs.image == image {
+			waiters += pullOp.waiters
+		}
+	}
+
+	return waiters
+}
+
+// PullImageWaitersWithAuth returns the number of callers waiting for
+// in-progress pulls of the image which use a namespaced auth file.
+func (s *Server) PullImageWaitersWithAuth(image string) int {
+	s.pullOperationsLock.Lock()
+	defer s.pullOperationsLock.Unlock()
+
+	waiters := 0
+
+	for pullArgs, pullOp := range s.pullOperationsInProgress {
+		if pullArgs.image == image && pullArgs.namespacedAuth {
+			waiters += pullOp.waiters
+		}
+	}
+
+	return waiters
+}
+
 // SecurityProfiles returns the store of the security profiles.
 func (s *Server) SecurityProfiles() *securityprofile.Store {
 	return s.securityProfiles
+}
+
+// WaitForPullOperations waits until all goroutines running pull operations
+// have returned.
+func (s *Server) WaitForPullOperations() {
+	s.pullOperationsRunning.Wait()
 }
