@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="review-proposed-sequence-title review-proposed-sequence-desc" id="review-proposed-sequence-root">
+        <title id="review-proposed-sequence-title">Proposed design sequence: removal during collection</title>
+        <desc id="review-proposed-sequence-desc">Sequence diagram of the proposed design. A metrics poll captures a lifecycle token and starts a disk metrics read that blocks. A same-sandbox stats request collects core stats through the separate stats refresh and its cache write is accepted while the disk read is still blocked. Removal then invalidates the token and evicts the entries, and completes without waiting for collection. When the disk read completes, its cache write carries the captured token, the cache rejects it because the token is invalid, and the old result cannot reappear. The token check and write are atomic under a short lock, and older stats are also rejected once newer ones are cached.</desc>
+        <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
+      #review-proposed-sequence-root { --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #review-proposed-sequence-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #review-proposed-sequence-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#review-proposed-sequence-root .diagram-container { overflow-x: visible; }
+}</style>
+<marker id="review-proposed-sequence-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="review-proposed-sequence-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+<marker id="review-proposed-sequence-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+<!-- Lifelines -->
+<line x1="128" y1="96" x2="128" y2="648" stroke="#2d3142" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.22"/>
+<line x1="384" y1="96" x2="384" y2="648" stroke="#2d3142" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.22"/>
+<line x1="640" y1="96" x2="640" y2="648" stroke="#2d3142" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.22"/>
+<line x1="896" y1="96" x2="896" y2="648" stroke="#2d3142" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.22"/>
+<line x1="1152" y1="96" x2="1152" y2="648" stroke="#2d3142" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.22"/>
+<!-- OPT fragment -->
+<rect x="872" y="332" width="304" height="124" rx="4" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.02" stroke-opacity="0.22"/>
+<rect x="872" y="332" width="40" height="16" rx="2" fill="#f5f5f5" stroke="#2d3142" stroke-width="1" stroke-opacity="0.22"/>
+<text x="892" y="344" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.12em">OPT</text>
+<rect x="880" y="351" width="152" height="12" rx="2" fill="#f5f5f5"/>
+<text x="884" y="360" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.04em">[removed during collection]</text>
+<!-- Activation bars -->
+<rect x="124" y="136" width="8" height="452" fill="#2d3142" stroke="#4f5d75" stroke-width="0.8" fill-opacity="0.06"/>
+<rect x="380" y="136" width="8" height="344" fill="#2d3142" stroke="#4f5d75" stroke-width="0.8" fill-opacity="0.06"/>
+<rect x="388" y="224" width="8" height="28" fill="#2d3142" stroke="#4f5d75" stroke-width="0.8" fill-opacity="0.06"/>
+<rect x="636" y="224" width="8" height="88" fill="#2d3142" stroke="#4f5d75" stroke-width="0.8" fill-opacity="0.06"/>
+<rect x="892" y="284" width="8" height="28" fill="#2d3142" stroke="#4f5d75" stroke-width="0.8" fill-opacity="0.06"/>
+<rect x="1148" y="392" width="8" height="48" fill="#2d3142" stroke="#4f5d75" stroke-width="0.8" fill-opacity="0.06"/>
+<rect x="892" y="400" width="8" height="40" fill="#2d3142" stroke="#4f5d75" stroke-width="0.8" fill-opacity="0.06"/>
+<rect x="892" y="516" width="8" height="72" fill="#2d3142" stroke="#4f5d75" stroke-width="0.8" fill-opacity="0.06"/>
+<!-- Messages (time flows down) -->
+<line x1="132" y1="136" x2="380" y2="136" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-sequence-arrow)"/>
+<line x1="636" y1="224" x2="396" y2="224" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-sequence-arrow)"/>
+<line x1="396" y1="252" x2="636" y2="252" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#review-proposed-sequence-arrow)"/>
+<line x1="644" y1="284" x2="892" y2="284" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-sequence-arrow)"/>
+<line x1="892" y1="312" x2="644" y2="312" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#review-proposed-sequence-arrow)"/>
+<line x1="1148" y1="400" x2="900" y2="400" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-sequence-arrow)"/>
+<line x1="900" y1="440" x2="1148" y2="440" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#review-proposed-sequence-arrow)"/>
+<line x1="380" y1="480" x2="132" y2="480" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#review-proposed-sequence-arrow)"/>
+<line x1="132" y1="516" x2="892" y2="516" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-sequence-arrow)"/>
+<path d="M 900,524 H 932 Q 936,524 936,528 V 544 Q 936,548 932,548 H 900" fill="none" stroke="#bf4520" stroke-width="1.4" marker-end="url(#review-proposed-sequence-arrow-accent)"/>
+<line x1="892" y1="588" x2="132" y2="588" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#review-proposed-sequence-arrow)"/>
+<!-- Message labels -->
+<rect x="198" y="104" width="116" height="24" rx="2" fill="#f5f5f5"/>
+<text x="256" y="113" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">collect disk metrics</text>
+<text x="256" y="125" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">token captured first</text>
+<rect x="448" y="192" width="128" height="24" rx="2" fill="#f5f5f5"/>
+<text x="512" y="201" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">collect core stats</text>
+<text x="512" y="213" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">separate stats refresh</text>
+<rect x="472" y="234" width="80" height="12" rx="2" fill="#f5f5f5"/>
+<text x="512" y="243" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">core counters</text>
+<rect x="700" y="266" width="136" height="12" rx="2" fill="#f5f5f5"/>
+<text x="768" y="275" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">write stats, token valid</text>
+<rect x="688" y="294" width="160" height="12" rx="2" fill="#f5f5f5"/>
+<text x="768" y="303" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">accepted, disk still blocked</text>
+<rect x="974" y="368" width="100" height="24" rx="2" fill="#f5f5f5"/>
+<text x="1024" y="377" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">invalidate token</text>
+<text x="1024" y="389" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">evict its entries</text>
+<rect x="974" y="408" width="100" height="24" rx="2" fill="#f5f5f5"/>
+<text x="1024" y="417" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">removal completes</text>
+<text x="1024" y="429" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">without waiting</text>
+<rect x="200" y="448" width="112" height="24" rx="2" fill="#f5f5f5"/>
+<text x="256" y="457" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">disk read completes</text>
+<text x="256" y="469" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">after removal</text>
+<rect x="456" y="484" width="112" height="24" rx="2" fill="#f5f5f5"/>
+<text x="512" y="493" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">write disk metrics</text>
+<text x="512" y="505" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">with captured token</text>
+<rect x="944" y="524" width="104" height="24" rx="2" fill="#f5f5f5"/>
+<text x="996" y="533" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">token invalidated:</text>
+<text x="996" y="545" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">write rejected</text>
+<rect x="412" y="570" width="200" height="12" rx="2" fill="#f5f5f5"/>
+<text x="512" y="579" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.04em">rejected: old result cannot reappear</text>
+<!-- Notes -->
+<rect x="400" y="144" width="152" height="36" rx="4" fill="#ececec" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.22"/>
+<text x="476" y="159" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Disk metrics read</text>
+<text x="476" y="172" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">is blocked</text>
+<rect x="912" y="564" width="224" height="75" rx="4" fill="#ececec" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.22"/>
+<text x="1024" y="579" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Short cache lock: token check</text>
+<text x="1024" y="592" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">and write are atomic with</text>
+<text x="1024" y="605" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">respect to invalidation. Older</text>
+<text x="1024" y="618" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">stats are also rejected</text>
+<text x="1024" y="631" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">(monotonic collection time).</text>
+<!-- Actors -->
+<rect x="40" y="40" width="176" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="40" width="176" height="56" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+<text x="128" y="65.8" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Kubelet</text>
+<text x="128" y="79.2" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">metrics poll</text>
+<rect x="296" y="40" width="176" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="296" y="40" width="176" height="56" rx="6" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<text x="384" y="65.8" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Collection</text>
+<text x="384" y="79.2" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">runtime</text>
+<rect x="552" y="40" width="176" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="552" y="40" width="176" height="56" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+<text x="640" y="65.8" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Kubelet</text>
+<text x="640" y="79.2" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">same-sandbox stats request</text>
+<rect x="808" y="40" width="176" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="808" y="40" width="176" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="896" y="65.8" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Cache</text>
+<text x="896" y="79.2" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">write + lifecycle check</text>
+<rect x="1064" y="40" width="176" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="1064" y="40" width="176" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="1152" y="65.8" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Removal</text>
+<text x="1152" y="79.2" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">RemoveSandbox / RemoveContainer</text>
+<line x1="40" y1="664" x2="1240" y2="664" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
+<text x="40" y="680" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+<line x1="40" y1="695" x2="68" y2="695" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-sequence-arrow)"/>
+<text x="76" y="698" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Call / self-step</text>
+<line x1="176" y1="695" x2="204" y2="695" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#review-proposed-sequence-arrow)"/>
+<text x="212" y="698" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Return</text>
+<line x1="276" y1="695" x2="304" y2="695" stroke="#bf4520" stroke-width="1.4" marker-end="url(#review-proposed-sequence-arrow-accent)"/>
+<text x="312" y="698" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Late write rejected</text>
+<rect x="440" y="688" width="8" height="14" fill="#2d3142" stroke="#4f5d75" stroke-width="0.8" fill-opacity="0.06"/>
+<text x="456" y="698" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Activation</text>
+<rect x="532" y="689" width="28" height="12" rx="2" fill="#ececec" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.22"/>
+<text x="568" y="698" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Note</text>
+<rect x="620" y="689" width="28" height="12" rx="2" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.02" stroke-opacity="0.22"/>
+<text x="656" y="698" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">OPT fragment</text>
+
+      </svg>
