@@ -3,15 +3,19 @@ package statsserver
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
+	"github.com/opencontainers/cgroups"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	cstorage "go.podman.io/storage"
 	drivers "go.podman.io/storage/drivers"
 	"go.podman.io/storage/pkg/directory"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+	"k8s.io/utils/ptr"
 
+	"github.com/cri-o/cri-o/internal/config/node"
 	"github.com/cri-o/cri-o/internal/lib/sandbox"
 	"github.com/cri-o/cri-o/internal/lib/stats"
 	"github.com/cri-o/cri-o/internal/memorystore"
@@ -634,6 +638,57 @@ func TestContainerMetricsFromContainerStatsNilSafety(t *testing.T) {
 				diskStats,
 			); result == nil {
 				t.Fatal("expected non-nil container metrics")
+			}
+		})
+	}
+}
+
+func TestCriSwapStatsCgroupV2(t *testing.T) {
+	t.Parallel()
+
+	if !node.CgroupIsV2() {
+		t.Skip("cgroup v2 only")
+	}
+
+	tests := []struct {
+		name          string
+		swap          cgroups.MemoryData
+		wantAvailable *uint64
+	}{
+		{
+			name:          "finite limit",
+			swap:          cgroups.MemoryData{Usage: 50, Limit: 200},
+			wantAvailable: ptr.To[uint64](150),
+		},
+		{
+			name:          "usage above limit",
+			swap:          cgroups.MemoryData{Usage: 250, Limit: 200},
+			wantAvailable: ptr.To[uint64](0),
+		},
+		{
+			name: "unlimited",
+			swap: cgroups.MemoryData{Usage: 50, Limit: math.MaxUint64},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// SwapUsage is mem+swap, as libcontainer reports it; its limit must be ignored.
+			got := criSwapStats(&cgroups.MemoryStats{
+				Usage:         cgroups.MemoryData{Usage: 500, Limit: 1000},
+				SwapUsage:     cgroups.MemoryData{Usage: 500 + tc.swap.Usage, Limit: 1200},
+				SwapOnlyUsage: tc.swap,
+			}, 0)
+
+			available := got.GetSwapAvailableBytes()
+
+			switch want := tc.wantAvailable; {
+			case want == nil && available != nil:
+				t.Errorf("SwapAvailableBytes: got %d, want unset", available.GetValue())
+			case want != nil && (available == nil || available.GetValue() != *want):
+				t.Errorf("SwapAvailableBytes: got %v, want %d", available, *want)
 			}
 		})
 	}
