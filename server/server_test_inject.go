@@ -7,6 +7,7 @@ package server
 
 import (
 	"context"
+	"time"
 
 	"github.com/cri-o/cri-o/internal/securityprofile"
 )
@@ -40,4 +41,13 @@ func (s *Server) DeleteOrphanedImageVolumes(ctx context.Context, imageVolumes ma
 // SecurityProfiles returns the store of the security profiles.
 func (s *Server) SecurityProfiles() *securityprofile.Store {
 	return s.securityProfiles
+}
+
+// SetDeleteRetryDelay sets the delay before the first retry of a failed
+// runtime delete. It returns a function which restores the old delay.
+func SetDeleteRetryDelay(delay time.Duration) func() {
+	old := deleteRetryDelay
+	deleteRetryDelay = delay
+
+	return func() { deleteRetryDelay = old }
 }
