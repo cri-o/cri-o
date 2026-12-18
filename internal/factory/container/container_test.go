@@ -431,7 +431,7 @@ var _ = t.Describe("Container", func() {
 			}
 			annotationKey := fmt.Sprintf("%s/%s", v2.UnifiedCgroup, containerName)
 			annotationsMap := map[string]string{
-				annotationKey: "memory.min=10485760;cpu.weight=1000;memory.high=MTAwMDA=",
+				annotationKey: "memory.min=10485760;cpu.weight=1000;memory.high=MTAwMDA=;memory.max=MTA0ODU3NjAL",
 			}
 
 			// When
@@ -444,6 +444,8 @@ var _ = t.Describe("Container", func() {
 			Expect(spec.Config.Linux.Resources.Unified["memory.min"]).To(Equal("10485760"))
 			Expect(spec.Config.Linux.Resources.Unified["cpu.weight"]).To(Equal("1000"))
 			Expect(spec.Config.Linux.Resources.Unified["memory.high"]).To(Equal("10000"))
+			// Decodes to "10485760\v"; the kernel trims the trailing whitespace.
+			Expect(spec.Config.Linux.Resources.Unified["memory.max"]).To(Equal("10485760\v"))
 		})
 
 		It("should not add the limits for a different container", func() {
