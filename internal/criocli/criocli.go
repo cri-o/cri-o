@@ -42,6 +42,12 @@ func GetAndMergeConfigFromContext(c *cli.Context) (*libconfig.Config, error) {
 		return nil, err
 	}
 
+	// A reload reads the config files again, which must not win over the
+	// flags the process was started with.
+	config.SetReloadOverrides(func(reloaded *libconfig.Config) error {
+		return mergeFlags(reloaded, c)
+	})
+
 	return config, nil
 }
 
@@ -50,6 +56,12 @@ func mergeConfig(config *libconfig.Config, ctx *cli.Context) error {
 		return err
 	}
 
+	return mergeFlags(config, ctx)
+}
+
+// mergeFlags merges all command line flags, and the environment variables
+// bound to them, into the config. It leaves the config files alone.
+func mergeFlags(config *libconfig.Config, ctx *cli.Context) error {
 	mergeRootConfig(config, ctx)
 	mergeImageConfig(config, ctx)
 

@@ -297,9 +297,15 @@ function check_images() {
 }
 
 function start_crio_no_setup() {
+    # Set CRIO_LOG_LEVEL_FLAG to an empty value to start crio without -l, so
+    # that the log level comes from the config files only.
+    local log_level=()
+    if [[ -n "${CRIO_LOG_LEVEL_FLAG-debug}" ]]; then
+        log_level=(-l "${CRIO_LOG_LEVEL_FLAG-debug}")
+    fi
     "$CRIO_BINARY_PATH" \
         --default-mounts-file "$TESTDIR/containers/mounts.conf" \
-        -l debug \
+        "${log_level[@]}" \
         -c "$CRIO_CONFIG" \
         -d "$CRIO_CONFIG_DIR" \
         &>"$CRIO_LOG" &
