@@ -134,6 +134,25 @@ var _ = t.Describe("Oci", func() {
 			// Then
 			waitOnContainerTimeout(sut, shortTimeout, mediumTimeout, sleepProcess)
 		})
+		It("should kill the init process when the runtime cannot reach it", func() {
+			// Given a runtime with no record of the container left, so every
+			// kill command handed to it fails. CRI-O still holds a start time
+			// verified InitPid for a process that is demonstrably alive, and
+			// retrying a command the runtime cannot act on would leave that
+			// process running until the node shuts down.
+			runner.EXPECT().Command(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ string, _ ...string) any {
+					return exec.Command("/bin/false")
+				},
+			).AnyTimes()
+
+			sut.SetAsStopping()
+
+			go runtime.StopLoopForContainer(context.Background(), sut, bm)
+
+			// Then
+			waitOnContainerTimeout(sut, shortTimeout, mediumTimeout, sleepProcess)
+		})
 		It("should interrupt longer stop timeout", func() {
 			// Given
 			containerIgnoreSignalCmdrunnerMock(sleepProcess, runner)
