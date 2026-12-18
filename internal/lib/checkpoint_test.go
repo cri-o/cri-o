@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
+	"sync"
+	"time"
 
 	metadata "github.com/checkpoint-restore/checkpointctl/lib"
 	criu "github.com/checkpoint-restore/go-criu/v8/utils"
@@ -16,6 +19,8 @@ import (
 
 	"github.com/cri-o/cri-o/internal/lib"
 	"github.com/cri-o/cri-o/internal/oci"
+	runnerMock "github.com/cri-o/cri-o/test/mocks/cmdrunner"
+	"github.com/cri-o/cri-o/utils/cmdrunner"
 )
 
 // The actual test suite.
@@ -225,6 +230,71 @@ var _ = t.Describe("ContainerCheckpoint", func() {
 var _ = t.Describe("ContainerCheckpoint", func() {
 	// Prepare the sut
 	BeforeEach(beforeEach)
+
+	It(
+		"waits for a runtime status refresh before checking whether the container is running",
+		func() {
+			createDummyConfig()
+			mockRuntimeInLibConfig()
+			addContainerAndSandbox()
+			myContainer.SetState(
+				&oci.ContainerState{State: specs.State{Status: oci.ContainerStatePaused}},
+			)
+
+			runner := runnerMock.NewMockCommandRunner(mockCtrl)
+			cmdrunner.SetMocked(runner)
+
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+
+			var calls sync.WaitGroup
+
+			defer cmdrunner.ResetPrependedCmd()
+			defer calls.Wait()
+			defer unblock()
+
+			gomock.InOrder(
+				runner.EXPECT().
+					Command(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ string, _ ...string) *exec.Cmd {
+						close(entered)
+						<-release
+
+						return exec.Command("printf", "%s", `{"status":"running"}`)
+					}),
+				// Fail at the pause command so the test needs no CRIU binary.
+				runner.EXPECT().Command(gomock.Any(), gomock.Any()).Return(exec.Command("false")),
+			)
+
+			ctx := context.Background()
+			refreshed := make(chan error, 1)
+
+			calls.Go(func() {
+				refreshed <- sut.Runtime().UpdateContainerStatus(ctx, myContainer)
+			})
+			Eventually(entered).WithTimeout(time.Second).Should(BeClosed())
+
+			checkpointed := make(chan error, 1)
+
+			calls.Go(func() {
+				_, err := sut.ContainerCheckpoint(
+					ctx,
+					&metadata.ContainerConfig{ID: containerID},
+					&lib.ContainerCheckpointOptions{},
+				)
+				checkpointed <- err
+			})
+			Consistently(checkpointed, 100*time.Millisecond).ShouldNot(Receive())
+
+			unblock()
+			Eventually(refreshed).WithTimeout(time.Second).Should(Receive(Succeed()))
+			Eventually(
+				checkpointed,
+			).WithTimeout(time.Second).
+				Should(Receive(MatchError(ContainSubstring("failed to pause container"))))
+		},
+	)
 
 	t.Describe("ContainerCheckpoint", func() {
 		It("should fail with invalid container ID", func() {

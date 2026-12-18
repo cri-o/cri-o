@@ -96,7 +96,7 @@ func (s *Server) ContainerStatus(
 		resp.Status.Resources = c.GetResources()
 	}
 
-	cState := c.StateNoLock()
+	cState := c.State()
 	rStatus := types.ContainerState_CONTAINER_UNKNOWN
 
 	// If we defaulted to exit code not set earlier then we attempt to
@@ -110,7 +110,7 @@ func (s *Server) ContainerStatus(
 		cState = c.State()
 	}
 
-	resp.Status.CreatedAt = c.CreatedAt().UnixNano()
+	resp.Status.CreatedAt = cState.Created.UnixNano()
 
 	switch cState.Status {
 	case oci.ContainerStateCreated:
@@ -150,7 +150,7 @@ func (s *Server) ContainerStatus(
 	resp.Status.LogPath = c.LogPath()
 
 	if req.GetVerbose() {
-		info, err := s.createContainerInfo(ctx, c)
+		info, err := s.createContainerInfo(ctx, c, cState)
 		if err != nil {
 			return nil, fmt.Errorf("creating container info: %w", err)
 		}
@@ -176,6 +176,7 @@ type containerInfoCheckpointRestore struct {
 func (s *Server) createContainerInfo(
 	ctx context.Context,
 	container *oci.Container,
+	state *oci.ContainerState,
 ) (map[string]string, error) {
 	sb, err := s.LookupSandbox(container.Sandbox())
 	if err != nil {
@@ -197,14 +198,14 @@ func (s *Server) createContainerInfo(
 	bytes, err := func(metadata *storage.RuntimeContainerMetadata) ([]byte, error) {
 		localContainerInfo := containerInfo{
 			SandboxID:   container.Sandbox(),
-			Pid:         container.StateNoLock().InitPid,
+			Pid:         state.InitPid,
 			RuntimeSpec: container.Spec(),
 			Privileged:  metadata.Privileged,
 		}
 
 		if s.config.CheckpointRestore() {
 			localContainerInfoCheckpointRestore := containerInfoCheckpointRestore{
-				CheckpointedAt: container.CheckpointedAt(),
+				CheckpointedAt: state.CheckpointedAt,
 				Restored:       container.Restore(),
 			}
 			info := struct {
