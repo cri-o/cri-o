@@ -648,7 +648,10 @@ func (s *Server) runPodSandbox(
 		ctx,
 		"runSandbox: removing pod sandbox from storage: "+sboxID,
 		func() error {
-			return runtimeSvc.DeleteContainer(ctx, sboxID)
+			cleanupCtx, cleanupCancel := cleanupContext(ctx)
+			defer cleanupCancel()
+
+			return runtimeSvc.DeleteContainer(cleanupCtx, sboxID)
 		},
 	)
 
@@ -1028,8 +1031,14 @@ func (s *Server) finalizeSandboxCreation(
 	storeResource *bool,
 ) (*types.RunPodSandboxResponse, error) {
 	if isContextError(ctx.Err()) {
+		if s.shutdownNotifier.isClosed() {
+			return nil, ctx.Err()
+		}
+
 		if err := s.resourceStore.Put(sboxName, sb, resourceCleaner); err != nil {
 			log.Errorf(ctx, "RunSandbox: failed to save progress of sandbox %s: %v", sboxID, err)
+
+			return nil, ctx.Err()
 		}
 
 		log.Infof(
@@ -1823,14 +1832,21 @@ func (s *Server) createAndStartInfraContainer(
 	}
 
 	resourceCleaner.Add(ctx, "runSandbox: stopping container "+container.ID(), func() error {
+		cleanupCtx, cleanupCancel := cleanupContext(ctx)
+		defer cleanupCancel()
+
 		// Clean-up steps from RemovePodSandbox
-		if err := s.stopContainer(ctx, container, stopTimeoutFromContext(ctx)); err != nil {
+		if err := s.stopContainer(
+			cleanupCtx,
+			container,
+			stopTimeoutFromContext(cleanupCtx),
+		); err != nil {
 			return errors.New("failed to stop container for removal")
 		}
 
 		log.Infof(ctx, "RunSandbox: deleting container %s", container.ID())
 
-		if err := s.ContainerServer.Runtime().DeleteContainer(ctx, container); err != nil {
+		if err := s.ContainerServer.Runtime().DeleteContainer(cleanupCtx, container); err != nil {
 			return fmt.Errorf(
 				"failed to delete container %s in pod sandbox %s: %w",
 				container.Name(),
@@ -2012,8 +2028,10 @@ func (s *Server) setupSandboxNetwork(
 	}
 
 	resourceCleaner.Add(ctx, "runSandbox: stopping network for sandbox"+sb.ID(), func() error {
-		// use a new context to prevent an expired context from preventing a stop
-		if err := s.networkStop(context.Background(), sb); err != nil {
+		cleanupCtx, cleanupCancel := cleanupContext(ctx)
+		defer cleanupCancel()
+
+		if err := s.networkStop(cleanupCtx, sb); err != nil {
 			return fmt.Errorf("error stopping network on cleanup: %w", err)
 		}
 
@@ -2138,7 +2156,10 @@ func (s *Server) setupSandboxStorage(
 		ctx,
 		"runSandbox: stopping storage container for sandbox "+sboxID,
 		func() error {
-			if err := runtimeSvc.StopContainer(ctx, sboxID); err != nil {
+			cleanupCtx, cleanupCancel := cleanupContext(ctx)
+			defer cleanupCancel()
+
+			if err := runtimeSvc.StopContainer(cleanupCtx, sboxID); err != nil {
 				return fmt.Errorf("could not stop storage container: %s: %w", sboxID, err)
 			}
 

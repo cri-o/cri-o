@@ -59,6 +59,8 @@ func catchShutdown(
 	hserver *http.Server,
 	signalled *bool,
 ) {
+	go streamingServer.WatchHostShutdown(ctx)
+
 	sig := make(chan os.Signal, 2048)
 	signal.Notify(
 		sig,
@@ -96,6 +98,10 @@ func catchShutdown(
 			}
 
 			*signalled = true
+
+			// Stop admitting and cancel in-flight starts before draining RPCs,
+			// so scope waits do not hold the graceful-stop window open.
+			streamingServer.CloseAdmission()
 
 			if tp != nil {
 				if err := tp.Shutdown(ctx); err != nil {
