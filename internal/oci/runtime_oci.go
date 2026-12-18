@@ -269,7 +269,7 @@ func (r *runtimeOCI) CreateContainer(
 		}()
 		// Platform specific container setup
 		if !c.Spoofed() {
-			if err := r.createContainerPlatform(c, cgroupParent, cmd.Process.Pid); err != nil {
+			if err := r.createContainerPlatform(ctx, c, cgroupParent, cmd.Process.Pid); err != nil {
 				return err
 			}
 		}

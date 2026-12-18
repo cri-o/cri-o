@@ -1,6 +1,7 @@
 package cgmgr_test
 
 import (
+	"context"
 	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -166,7 +167,14 @@ var _ = t.Describe("Cgmgr", func() {
 				// Given
 				conmonCgroup := "notPodOrEmpty"
 				// When
-				cgPath, err := sut.MoveConmonToCgroup("", "", conmonCgroup, 0, nil)
+				cgPath, err := sut.MoveConmonToCgroup(
+					context.Background(),
+					"",
+					"",
+					conmonCgroup,
+					0,
+					nil,
+				)
 
 				// Then
 				Expect(cgPath).To(BeEmpty())
@@ -265,7 +273,14 @@ var _ = t.Describe("Cgmgr", func() {
 				// Given
 				conmonCgroup := "notPodOrEmpty"
 				// When
-				cgPath, err := sut.MoveConmonToCgroup("", "", conmonCgroup, -1, nil)
+				cgPath, err := sut.MoveConmonToCgroup(
+					context.Background(),
+					"",
+					"",
+					conmonCgroup,
+					-1,
+					nil,
+				)
 
 				// Then
 				Expect(cgPath).To(BeEmpty())
