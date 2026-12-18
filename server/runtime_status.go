@@ -42,6 +42,7 @@ func (s *Server) Status(
 		Features: &types.RuntimeFeatures{
 			SupplementalGroupsPolicy:  true,
 			UserNamespacesHostNetwork: true,
+			DefaultNetworkNone:        true,   // KEP-6313: advertise capability
 			MountOptions:              goruntime.GOOS == "linux",
 			SeccompProfileOci: s.config.OCISeccompProfilesSupported() &&
 				s.securityProfiles.Available(),
