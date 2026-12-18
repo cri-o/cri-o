@@ -6,7 +6,7 @@ toolchain go1.27.4
 
 require (
 	github.com/blang/semver/v4 v4.0.0
-	github.com/onsi/ginkgo/v2 v2.36.0
+	github.com/onsi/ginkgo/v2 v2.37.0
 	github.com/onsi/gomega v1.45.0
 	github.com/sirupsen/logrus v1.10.2
 	sigs.k8s.io/release-sdk v0.13.1
