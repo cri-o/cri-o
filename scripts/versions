@@ -1,9 +1,9 @@
 # Software versions to be used.
 declare -A VERSIONS=(
     ["cni-plugins"]=v1.10.0
-    ["conmon"]=v2.2.1
-    ["cri-tools"]=d5a467e073b79a60cefd3ba5adc0964ca458b420
-    ["crun"]=1.31
+    ["conmon"]=4ceae7092e55445c37663e6e69cb544999588b7b
+    ["cri-tools"]=cf66cc815e3d24fcdf3c8df9c210407530c3ab7a
+    ["crun"]=f57101c71e932abdb485843465746cf7932ecc97
     ["runc"]=v1.5.3
     ["bats"]=v1.14.0
 )
