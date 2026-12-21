@@ -226,6 +226,10 @@ func (a *nriAPI) createContainer(
 					return fmt.Errorf("CDI device injection failed: %w", err)
 				}
 
+				if err := updateRecordedCDIDevices(s, devices); err != nil {
+					return err
+				}
+
 				return nil
 			},
 		),
@@ -233,6 +237,25 @@ func (a *nriAPI) createContainer(
 	if err := wrapgen.Adjust(adjust); err != nil {
 		return fmt.Errorf("failed to adjust container %s: %w", ctr.GetID(), err)
 	}
+
+	return nil
+}
+
+func updateRecordedCDIDevices(s *rspec.Spec, devices []string) error {
+	recorded := []string{}
+	if current := s.Annotations[annotations.CDIDevices]; current != "" {
+		err := json.Unmarshal([]byte(current), &recorded)
+		if err != nil {
+			return fmt.Errorf("failed to unmarshal CDI devices: %w", err)
+		}
+	}
+
+	bytes, err := json.Marshal(append(recorded, devices...))
+	if err != nil {
+		return fmt.Errorf("failed to marshal CDI devices: %w", err)
+	}
+
+	s.Annotations[annotations.CDIDevices] = string(bytes)
 
 	return nil
 }
@@ -815,12 +838,12 @@ func (c *criContainer) GetLabels() map[string]string {
 }
 
 func (c *criContainer) GetAnnotations() map[string]string {
-	return c.GetSpec().Annotations
+	return maps.Clone(c.GetSpec().Annotations)
 }
 
 func (c *criContainer) GetArgs() []string {
 	if p := c.GetSpec().Process; p != nil {
-		return api.DupStringSlice(p.Args)
+		return slices.Clone(p.Args)
 	}
 
 	return nil
@@ -828,7 +851,7 @@ func (c *criContainer) GetArgs() []string {
 
 func (c *criContainer) GetEnv() []string {
 	if p := c.GetSpec().Process; p != nil {
-		return api.DupStringSlice(p.Env)
+		return slices.Clone(p.Env)
 	}
 
 	return nil
@@ -960,6 +983,29 @@ func (c *criContainer) GetRlimits() []*api.POSIXRlimit {
 	}
 
 	return rlimits
+}
+
+func (c *criContainer) GetCDIDevices() []*api.CDIDevice {
+	spec := c.GetSpec()
+
+	bytes, ok := spec.Annotations[annotations.CDIDevices]
+	if !ok {
+		return nil
+	}
+
+	names := []string{}
+	if err := json.Unmarshal([]byte(bytes), &names); err != nil {
+		log.Warnf(context.TODO(), "Failed to unmarshal CDI devices annotation: %v", err)
+
+		return nil
+	}
+
+	var devices []*api.CDIDevice
+	for _, name := range names {
+		devices = append(devices, &api.CDIDevice{Name: name})
+	}
+
+	return devices
 }
 
 func (c *criContainer) GetSpec() *rspec.Spec {
