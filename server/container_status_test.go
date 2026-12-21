@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"errors"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -88,6 +89,95 @@ var _ = t.Describe("ContainerStatus", func() {
 				State:         specs.State{Status: oci.ContainerStateStopped},
 			}, types.ContainerState_CONTAINER_EXITED, false),
 		)
+
+		It("should fall back to the creation time when stopped without being started", func() {
+			// Given
+			setupSUT()
+			addContainerAndSandbox()
+
+			createdAt := time.Now().Add(-time.Hour)
+			testContainer.SetStateAndSpoofPid(&oci.ContainerState{
+				Created:  createdAt,
+				ExitCode: new(int32(137)),
+				State:    specs.State{Status: oci.ContainerStateStopped},
+			})
+
+			// When
+			response, err := sut.ContainerStatus(context.Background(),
+				&types.ContainerStatusRequest{ContainerId: testContainer.ID()})
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response).NotTo(BeNil())
+			Expect(response.GetStatus().GetCreatedAt()).To(Equal(createdAt.UnixNano()))
+			// A container whose start never arrived has no start time. It
+			// must fall back to the creation time instead of reporting the
+			// zero time wrapped into the year 1754 (issue #10688).
+			Expect(response.GetStatus().GetStartedAt()).
+				To(Equal(response.GetStatus().GetCreatedAt()))
+			// An unset finish time is reported as unknown (0) instead of
+			// being wrapped as well.
+			Expect(response.GetStatus().GetFinishedAt()).To(Equal(int64(0)))
+		})
+
+		It("should preserve the reported times of a started container", func() {
+			// Given
+			setupSUT()
+			addContainerAndSandbox()
+
+			createdAt := time.Now().Add(-2 * time.Hour)
+			startedAt := time.Now().Add(-time.Hour)
+			finishedAt := time.Now()
+			testContainer.SetStateAndSpoofPid(&oci.ContainerState{
+				Created:  createdAt,
+				ExitCode: new(int32(0)),
+				Started:  startedAt,
+				Finished: finishedAt,
+				State:    specs.State{Status: oci.ContainerStateStopped},
+			})
+
+			// When
+			response, err := sut.ContainerStatus(context.Background(),
+				&types.ContainerStatusRequest{ContainerId: testContainer.ID()})
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response).NotTo(BeNil())
+			Expect(response.GetStatus().GetStartedAt()).To(Equal(startedAt.UnixNano()))
+			Expect(response.GetStatus().GetFinishedAt()).To(Equal(finishedAt.UnixNano()))
+		})
+
+		It("should preserve the finish time when falling back to the creation time", func() {
+			// Mirrors the reported failure of issue #10688: a container whose
+			// start never arrived is stopped later and gets a valid finish
+			// time while its start time stays unset.
+			// Given
+			setupSUT()
+			addContainerAndSandbox()
+
+			createdAt := time.Now().Add(-2 * time.Minute)
+			finishedAt := time.Now()
+			testContainer.SetStateAndSpoofPid(&oci.ContainerState{
+				Created:  createdAt,
+				ExitCode: new(int32(137)),
+				Finished: finishedAt,
+				State:    specs.State{Status: oci.ContainerStateStopped},
+			})
+
+			// When
+			response, err := sut.ContainerStatus(context.Background(),
+				&types.ContainerStatusRequest{ContainerId: testContainer.ID()})
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response).NotTo(BeNil())
+			status := response.GetStatus()
+			Expect(status.GetState()).To(Equal(types.ContainerState_CONTAINER_EXITED))
+			Expect(status.GetExitCode()).To(Equal(int32(137)))
+			Expect(status.GetReason()).To(Equal("Error"))
+			Expect(status.GetStartedAt()).To(Equal(createdAt.UnixNano()))
+			Expect(status.GetFinishedAt()).To(Equal(finishedAt.UnixNano()))
+		})
 
 		It("should report the requested image when the image has no name", func() {
 			// Given

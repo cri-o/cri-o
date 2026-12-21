@@ -1796,3 +1796,31 @@ EOF
 	crictl stop "$ctr_id"
 	crictl rm "$ctr_id"
 }
+
+@test "ctr stopped without being started reports sane times" {
+	start_crio
+
+	pod_id=$(crictl runp "$TESTDATA"/sandbox_config.json)
+	ctr_id=$(crictl create "$pod_id" "$TESTDATA"/container_sleep.json "$TESTDATA"/sandbox_config.json)
+
+	# Never start the container. Stop it as the kubelet does when it cleans
+	# up the leftover container of a pod deleted mid-start (issue #10688).
+	crictl stop --timeout 0 "$ctr_id"
+
+	output=$(crictl inspect "$ctr_id")
+	echo "$output" | jq -e '.status.state == "CONTAINER_EXITED"'
+
+	# The container never started, so the start time must fall back to the
+	# creation time instead of the zero time wrapped into the year 1754.
+	started_at=$(echo "$output" | jq -re '.status.startedAt')
+	created_at=$(echo "$output" | jq -re '.status.createdAt')
+	finished_at=$(echo "$output" | jq -re '.status.finishedAt')
+	exit_code=$(echo "$output" | jq -re '.status.exitCode')
+	echo "startedAt: $started_at, createdAt: $created_at, finishedAt: $finished_at, exitCode: $exit_code"
+	[[ "$started_at" == "$created_at" ]]
+	[[ "$started_at" != "1754-"* ]]
+	# The stop is unsuccessful and records a real finish time.
+	[[ "$finished_at" != "1754-"* ]]
+	[[ "$finished_at" != "0001-"* ]]
+	[[ "$exit_code" != "0" ]]
+}
