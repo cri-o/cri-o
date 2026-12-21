@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Fri, 18 Dec 2026 19:34:25 UTC for commit [7e9257a][0]._
+_Generated on Mon, 21 Dec 2026 12:16:22 UTC for commit [904ad03][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/7e9257a2ac7fce3078f3ef3158844dc8b98d530f
+[0]: https://github.com/cri-o/cri-o/commit/904ad0365137de520c68ca9b211c25bdd9261aff
 
 ## Outdated Dependencies
 
@@ -11,9 +11,9 @@ _Generated on Fri, 18 Dec 2026 19:34:25 UTC for commit [7e9257a][0]._
 | github.com/checkpoint-restore/checkpointctl            | v1.6.0                             | v1.7.0                             | true   | true             |
 | github.com/containerd/containerd/api                   | v1.10.0                            | v1.12.0                            | true   | true             |
 | github.com/containers/conmon                           | v2.0.20+incompatible               | v2.2.1+incompatible                | true   | true             |
-| github.com/kata-containers/kata-containers/src/runtime | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261218153529-9320643bebdd | true   | true             |
-| github.com/onsi/ginkgo/v2                              | v2.36.0                            | v2.38.0                            | true   | true             |
-| github.com/onsi/gomega                                 | v1.45.0                            | v1.46.0                            | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261221120010-ec00c4dc48d5 | true   | true             |
+| github.com/onsi/ginkgo/v2                              | v2.36.0                            | v2.39.1                            | true   | true             |
+| github.com/onsi/gomega                                 | v1.45.0                            | v1.47.1                            | true   | true             |
 | go.podman.io/common                                    | v0.68.1                            | v0.70.0                            | true   | true             |
 | go.podman.io/image/v5                                  | v5.40.0                            | v5.42.1                            | true   | true             |
 | go.podman.io/storage                                   | v1.63.0                            | v1.65.1                            | true   | true             |
@@ -26,7 +26,7 @@ _Generated on Fri, 18 Dec 2026 19:34:25 UTC for commit [7e9257a][0]._
 | capnproto.org/go/capnp/v3                                                   | v3.1.0-alpha.2                        |                                    | false  | true             |
 | cel.dev/expr                                                                | v0.25.3                               | v0.27.0                            | false  | true             |
 | chainguard.dev/go-grpc-kit                                                  | v0.17.17                              | v0.22.0                            | false  | true             |
-| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.114                           | false  | true             |
+| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.119                           | false  | true             |
 | cloud.google.com/go                                                         | v0.123.0                              |                                    | false  | true             |
 | cloud.google.com/go/accessapproval                                          | v1.8.8                                | v1.16.0                            | false  | true             |
 | cloud.google.com/go/accesscontextmanager                                    | v1.9.7                                | v1.18.0                            | false  | true             |
@@ -179,7 +179,7 @@ _Generated on Fri, 18 Dec 2026 19:34:25 UTC for commit [7e9257a][0]._
 | github.com/alecthomas/units                                                 | v0.0.0-20240927000941-0f3dac36c52b    |                                    | false  | true             |
 | github.com/alexflint/go-filemutex                                           | v1.3.0                                |                                    | false  | true             |
 | github.com/aperturerobotics/json-iterator-lite                              | v1.1.0                                |                                    | false  | true             |
-| github.com/aperturerobotics/protobuf-go-lite                                | v0.19.0                               |                                    | false  | true             |
+| github.com/aperturerobotics/protobuf-go-lite                                | v0.19.0                               | v0.20.0                            | false  | true             |
 | github.com/armon/go-socks5                                                  | v0.0.0-20160902184237-e75332964ef5    |                                    | false  | true             |
 | github.com/asaskevich/govalidator                                           | v0.0.0-20230301143203-a9d515a09cc2    |                                    | false  | true             |
 | github.com/avast/retry-go/v4                                                | v4.7.0                                |                                    | false  | true             |
@@ -201,7 +201,7 @@ _Generated on Fri, 18 Dec 2026 19:34:25 UTC for commit [7e9257a][0]._
 | github.com/beorn7/perks                                                     | v1.0.1                                |                                    | false  | true             |
 | github.com/blang/semver                                                     | v3.5.1+incompatible                   |                                    | false  | true             |
 | github.com/blang/semver/v4                                                  | v4.0.0                                |                                    | true   | true             |
-| github.com/brianvoe/gofakeit/v7                                             | v7.12.1                               | v7.19.0                            | false  | true             |
+| github.com/brianvoe/gofakeit/v7                                             | v7.12.1                               | v7.19.2                            | false  | true             |
 | github.com/buger/jsonparser                                                 | v1.6.1                                | v1.7.0                             | false  | true             |
 | github.com/bwesterb/go-ristretto                                            | v1.2.3                                | v1.2.4                             | false  | true             |
 | github.com/cenkalti/backoff/v4                                              | v4.3.0                                |                                    | false  | true             |
@@ -295,34 +295,34 @@ _Generated on Fri, 18 Dec 2026 19:34:25 UTC for commit [7e9257a][0]._
 | github.com/go-logr/logr                                                     | v1.4.4                                |                                    | true   | true             |
 | github.com/go-logr/stdr                                                     | v1.2.2                                |                                    | false  | true             |
 | github.com/go-logr/zapr                                                     | v1.3.0                                |                                    | false  | true             |
-| github.com/go-openapi/analysis                                              | v1.0.0                                | v1.0.4                             | false  | true             |
+| github.com/go-openapi/analysis                                              | v1.0.0                                | v1.0.5                             | false  | true             |
 | github.com/go-openapi/errors                                                | v0.22.9                               |                                    | false  | true             |
 | github.com/go-openapi/jsonpointer                                           | v1.0.2                                | v1.0.4                             | false  | true             |
 | github.com/go-openapi/jsonreference                                         | v1.0.2                                | v1.0.4                             | false  | true             |
-| github.com/go-openapi/loads                                                 | v0.25.3                               | v0.26.1                            | false  | true             |
+| github.com/go-openapi/loads                                                 | v0.25.3                               | v0.27.0                            | false  | true             |
 | github.com/go-openapi/runtime                                               | v0.26.0                               | v0.34.1                            | false  | true             |
 | github.com/go-openapi/spec                                                  | v1.0.1                                | v1.0.4                             | false  | true             |
 | github.com/go-openapi/strfmt                                                | v0.27.4                               | v0.28.1                            | false  | true             |
-| github.com/go-openapi/swag                                                  | v0.29.2                               | v0.30.1                            | false  | true             |
-| github.com/go-openapi/swag/cmdutils                                         | v0.29.2                               | v0.30.1                            | false  | true             |
-| github.com/go-openapi/swag/conv                                             | v0.29.2                               | v0.30.1                            | false  | true             |
-| github.com/go-openapi/swag/fileutils                                        | v0.29.2                               | v0.30.1                            | false  | true             |
-| github.com/go-openapi/swag/jsonutils                                        | v0.29.2                               | v0.30.1                            | false  | true             |
-| github.com/go-openapi/swag/jsonutils/fixtures_test                          | v0.29.2                               | v0.30.1                            | false  | true             |
-| github.com/go-openapi/swag/loading                                          | v0.29.2                               | v0.30.1                            | false  | true             |
-| github.com/go-openapi/swag/mangling                                         | v0.29.2                               | v0.30.1                            | false  | true             |
-| github.com/go-openapi/swag/netutils                                         | v0.29.2                               | v0.30.1                            | false  | true             |
-| github.com/go-openapi/swag/pools                                            | v0.29.2                               | v0.30.1                            | false  | true             |
-| github.com/go-openapi/swag/stringutils                                      | v0.29.2                               | v0.30.1                            | false  | true             |
-| github.com/go-openapi/swag/typeutils                                        | v0.29.2                               | v0.30.1                            | false  | true             |
-| github.com/go-openapi/swag/yamlutils                                        | v0.29.2                               | v0.30.1                            | false  | true             |
-| github.com/go-openapi/testify/enable/yaml/v2                                | v2.7.0                                | v2.9.0                             | false  | true             |
-| github.com/go-openapi/testify/v2                                            | v2.8.0                                | v2.9.0                             | false  | true             |
-| github.com/go-openapi/validate                                              | v1.0.0                                | v1.0.6                             | false  | true             |
+| github.com/go-openapi/swag                                                  | v0.29.2                               | v0.31.0                            | false  | true             |
+| github.com/go-openapi/swag/cmdutils                                         | v0.29.2                               | v0.31.0                            | false  | true             |
+| github.com/go-openapi/swag/conv                                             | v0.29.2                               | v0.31.0                            | false  | true             |
+| github.com/go-openapi/swag/fileutils                                        | v0.29.2                               | v0.31.0                            | false  | true             |
+| github.com/go-openapi/swag/jsonutils                                        | v0.29.2                               | v0.31.0                            | false  | true             |
+| github.com/go-openapi/swag/jsonutils/fixtures_test                          | v0.29.2                               | v0.31.0                            | false  | true             |
+| github.com/go-openapi/swag/loading                                          | v0.29.2                               | v0.31.0                            | false  | true             |
+| github.com/go-openapi/swag/mangling                                         | v0.29.2                               | v0.31.0                            | false  | true             |
+| github.com/go-openapi/swag/netutils                                         | v0.29.2                               | v0.31.0                            | false  | true             |
+| github.com/go-openapi/swag/pools                                            | v0.29.2                               | v0.31.0                            | false  | true             |
+| github.com/go-openapi/swag/stringutils                                      | v0.29.2                               | v0.31.0                            | false  | true             |
+| github.com/go-openapi/swag/typeutils                                        | v0.29.2                               | v0.31.0                            | false  | true             |
+| github.com/go-openapi/swag/yamlutils                                        | v0.29.2                               | v0.31.0                            | false  | true             |
+| github.com/go-openapi/testify/enable/yaml/v2                                | v2.7.0                                | v2.9.1                             | false  | true             |
+| github.com/go-openapi/testify/v2                                            | v2.8.0                                | v2.9.1                             | false  | true             |
+| github.com/go-openapi/validate                                              | v1.0.0                                | v1.0.7                             | false  | true             |
 | github.com/go-rod/rod                                                       | v0.116.2                              |                                    | false  | true             |
 | github.com/go-stack/stack                                                   | v1.8.0                                | v1.8.1                             | false  | true             |
 | github.com/go-task/slim-sprig/v3                                            | v3.0.0                                |                                    | false  | true             |
-| github.com/go-viper/mapstructure/v2                                         | v2.5.0                                |                                    | false  | true             |
+| github.com/go-viper/mapstructure/v2                                         | v2.5.0                                | v2.6.0                             | false  | true             |
 | github.com/goccy/go-yaml                                                    | v1.19.2                               |                                    | false  | true             |
 | github.com/godbus/dbus/v5                                                   | v5.2.4                                |                                    | true   | true             |
 | github.com/gogo/protobuf                                                    | v1.3.2                                |                                    | false  | true             |
@@ -378,7 +378,7 @@ _Generated on Fri, 18 Dec 2026 19:34:25 UTC for commit [7e9257a][0]._
 | github.com/jpillora/backoff                                                 | v1.0.0                                | v1.1.0                             | false  | true             |
 | github.com/json-iterator/go                                                 | v1.1.12                               |                                    | true   | true             |
 | github.com/julienschmidt/httprouter                                         | v1.3.0                                |                                    | false  | true             |
-| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261218153529-9320643bebdd | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261221120010-ec00c4dc48d5 | true   | true             |
 | github.com/kelseyhightower/envconfig                                        | v1.4.0                                |                                    | false  | true             |
 | github.com/keybase/go-keychain                                              | v0.0.1                                |                                    | false  | true             |
 | github.com/kisielk/errcheck                                                 | v1.5.0                                | v1.30.0                            | false  | true             |
@@ -451,8 +451,8 @@ _Generated on Fri, 18 Dec 2026 19:34:25 UTC for commit [7e9257a][0]._
 | github.com/olekukonko/errors                                                | v1.2.0                                | v1.3.0                             | false  | true             |
 | github.com/olekukonko/ll                                                    | v0.1.6                                | v0.1.10                            | false  | true             |
 | github.com/olekukonko/tablewriter                                           | v1.1.5                                |                                    | false  | true             |
-| github.com/onsi/ginkgo/v2                                                   | v2.36.0                               | v2.38.0                            | true   | true             |
-| github.com/onsi/gomega                                                      | v1.45.0                               | v1.46.0                            | true   | true             |
+| github.com/onsi/ginkgo/v2                                                   | v2.36.0                               | v2.39.1                            | true   | true             |
+| github.com/onsi/gomega                                                      | v1.45.0                               | v1.47.1                            | true   | true             |
 | github.com/opencontainers/cgroups                                           | v0.1.2                                |                                    | true   | true             |
 | github.com/opencontainers/go-digest                                         | v1.0.0                                |                                    | true   | true             |
 | github.com/opencontainers/image-spec                                        | v1.1.1                                |                                    | true   | true             |
@@ -468,7 +468,7 @@ _Generated on Fri, 18 Dec 2026 19:34:25 UTC for commit [7e9257a][0]._
 | github.com/pelletier/go-toml/v2                                             | v2.2.3                                | v2.4.3                             | false  | true             |
 | github.com/peterbourgon/diskv/v3                                            | v3.0.1                                |                                    | false  | true             |
 | github.com/philhofer/fwd                                                    | v1.1.2                                | v1.2.1                             | false  | true             |
-| github.com/pierrec/lz4/v4                                                   | v4.1.33                               | v4.1.35                            | false  | true             |
+| github.com/pierrec/lz4/v4                                                   | v4.1.33                               | v4.2.0                             | false  | true             |
 | github.com/pkg/browser                                                      | v0.0.0-20240102092130-5ac0b6a4141c    |                                    | false  | true             |
 | github.com/pkg/errors                                                       | v0.9.1                                |                                    | false  | true             |
 | github.com/pkg/sftp                                                         | v1.13.10                              | v1.13.13                           | false  | true             |
@@ -508,7 +508,7 @@ _Generated on Fri, 18 Dec 2026 19:34:25 UTC for commit [7e9257a][0]._
 | github.com/soheilhy/cmux                                                    | v0.1.5                                |                                    | true   | true             |
 | github.com/sourcegraph/conc                                                 | v0.3.0                                |                                    | false  | true             |
 | github.com/spf13/afero                                                      | v1.12.0                               | v1.16.1                            | false  | true             |
-| github.com/spf13/cast                                                       | v1.7.1                                | v1.10.0                            | false  | true             |
+| github.com/spf13/cast                                                       | v1.7.1                                | v1.11.0                            | false  | true             |
 | github.com/spf13/cobra                                                      | v1.10.2                               |                                    | false  | true             |
 | github.com/spf13/pflag                                                      | v1.0.10                               | v1.1.0                             | false  | true             |
 | github.com/spf13/viper                                                      | v1.20.1                               | v1.21.0                            | false  | true             |
