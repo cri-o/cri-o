@@ -17,7 +17,7 @@ if [[ "${CNI_COMMAND}" == "STATUS" ]]; then
     fi
     exit 0
 fi
-￼
+echo "$CNI_COMMAND $CNI_CONTAINERID" >>"$TEST_DIR/cni-commands.log"
 
 if [[ -z "${CNI_ARGS}" ]]; then
     exit 1

@@ -451,6 +451,20 @@ func (c *ContainerServer) LoadSandbox(
 	sbox.SetNamespace(namespace)
 	sbox.SetKubeName(m.Annotations[annotations.KubeName])
 
+	runtimeSvc, err := c.StorageRuntimeServer(nil)
+	if err != nil {
+		return nil, fmt.Errorf("get storage runtime service for sandbox %s: %w", id, err)
+	}
+
+	storageMetadata, err := runtimeSvc.GetContainerMetadata(id)
+	if err != nil {
+		return nil, fmt.Errorf("get storage metadata for sandbox %s: %w", id, err)
+	}
+
+	if storageMetadata.NetworkIsolated {
+		sbox.SetPodNetwork(types.PodNetwork_POD_NETWORK_ISOLATED)
+	}
+
 	sb, err = sbox.GetSandbox()
 	if err != nil {
 		return nil, err

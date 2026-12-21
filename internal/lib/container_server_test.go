@@ -155,7 +155,23 @@ var _ = t.Describe("ContainerServer", func() {
 	})
 
 	t.Describe("LoadSandbox", func() {
-		It("should succeed", func() {
+		var (
+			storageMetadata    string
+			storageMetadataErr error
+		)
+
+		BeforeEach(func() {
+			storageMetadata = `{}`
+			storageMetadataErr = nil
+
+			storeMock.EXPECT().Metadata(gomock.Any()).DoAndReturn(
+				func(string) (string, error) {
+					return storageMetadata, storageMetadataErr
+				},
+			).AnyTimes()
+		})
+
+		It("defaults to pod networking for legacy sandboxes", func() {
 			// Given
 			createDummyState()
 			mockDirs(testManifest)
@@ -166,6 +182,40 @@ var _ = t.Describe("ContainerServer", func() {
 			// Then
 			Expect(sb).NotTo(BeNil())
 			Expect(err).ToNot(HaveOccurred())
+			Expect(sb.PodNetwork()).To(Equal(types.PodNetwork_POD_NETWORK_DEFAULT))
+		})
+
+		DescribeTable("restores networking independently of OCI annotations",
+			func(value string, isolated bool, expected types.PodNetwork) {
+				createDummyState()
+
+				if isolated {
+					storageMetadata = `{"network-isolated":true}`
+				}
+
+				manifest := bytes.Replace(testManifest, []byte(`"annotations": {`),
+					[]byte(`"annotations": {"io.kubernetes.cri-o.PodNetwork": "`+value+`",`), 1)
+				Expect(manifest).NotTo(Equal(testManifest))
+				mockDirs(manifest)
+
+				sb, err := sut.LoadSandbox(context.Background(), "id")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(sb.PodNetwork()).To(Equal(expected))
+			},
+			Entry("legacy", "POD_NETWORK_ISOLATED", false, types.PodNetwork_POD_NETWORK_DEFAULT),
+			Entry("unknown", "unknown", false, types.PodNetwork_POD_NETWORK_DEFAULT),
+			Entry("isolated", "POD_NETWORK_DEFAULT", true, types.PodNetwork_POD_NETWORK_ISOLATED),
+		)
+
+		It("reports errors reading storage metadata", func() {
+			storageMetadataErr = t.TestError
+
+			storeMock.EXPECT().FromContainerDirectory("id", "config.json").Return(testManifest, nil)
+
+			sb, err := sut.LoadSandbox(context.Background(), "id")
+			Expect(sb).To(BeNil())
+			Expect(err).To(MatchError(ContainSubstring("get storage metadata for sandbox id")))
+			Expect(err).To(MatchError(ContainSubstring(t.TestError.Error())))
 		})
 
 		It("should succeed load infraContainer", func() {

@@ -549,7 +549,7 @@ func (s *Server) runPodSandbox(
 
 	securityContext, hostNetwork := s.prepareSecurityContext(sbox)
 
-	if !hostNetwork {
+	if !hostNetwork && sbox.Config().GetPodNetwork() != types.PodNetwork_POD_NETWORK_ISOLATED {
 		if err := s.waitForCNIPlugin(ctx, sboxName); err != nil {
 			return nil, err
 		}
@@ -580,6 +580,7 @@ func (s *Server) runPodSandbox(
 	}
 
 	sbox.SetUsernsMode(usernsMode)
+	sbox.SetPodNetwork(sbox.Config().GetPodNetwork())
 
 	idMappingsOptions, err := s.configureSandboxIDMappings(
 		usernsMode,
@@ -734,7 +735,7 @@ func (s *Server) runPodSandbox(
 	// TODO: Pass interface instead of individual field.
 	s.resourceStore.SetStageForResource(ctx, sboxName, "sandbox spec configuration")
 
-	if err := s.setPodSandboxMountLabel(ctx, sbox, result.mountLabel); err != nil {
+	if err := s.setPodSandboxMetadata(ctx, sbox, result.mountLabel); err != nil {
 		return nil, err
 	}
 
