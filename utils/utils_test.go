@@ -2,6 +2,7 @@ package utils_test
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -162,6 +163,7 @@ var _ = t.Describe("Utils", func() {
 			// Given
 			// When
 			err := utils.RunUnderSystemdScope(
+				context.Background(),
 				dbusmgr.NewDbusConnManager(unshare.IsRootless()),
 				1,
 				"",

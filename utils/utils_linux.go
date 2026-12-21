@@ -8,6 +8,7 @@ import (
 	"time"
 
 	systemdDbus "github.com/coreos/go-systemd/v22/dbus"
+	dbus "github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
 
 	"github.com/cri-o/cri-o/internal/dbusmgr"
@@ -15,12 +16,12 @@ import (
 
 // RunUnderSystemdScope adds the specified pid to a systemd scope.
 func RunUnderSystemdScope(
+	ctx context.Context,
 	mgr *dbusmgr.DbusConnManager,
 	pid int,
 	slice, unitName string,
 	properties ...systemdDbus.Property,
 ) (err error) {
-	ctx := context.Background()
 	// sanity check
 	if mgr == nil {
 		return errors.New("dbus manager is nil")
@@ -42,15 +43,49 @@ func RunUnderSystemdScope(
 	// (RHBZ#2082344).
 	ch := make(chan string, 1)
 
-	if err := mgr.RetryOnDisconnect(func(c *systemdDbus.Conn) error {
+	submitted := false
+	defer func() {
+		if err == nil ||
+			(!submitted && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)) {
+			return
+		}
+
+		// Replacing the pending start with a stop also handles a lost enqueue reply.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+
+		stopErr := mgr.RetryOnDisconnectContext(cleanupCtx, func(c *systemdDbus.Conn) error {
+			_, err := c.StopUnitContext(cleanupCtx, unitName, "replace", nil)
+
+			return err
+		})
+
+		var busErr dbus.Error
+		if errors.As(stopErr, &busErr) && busErr.Name == "org.freedesktop.systemd1.NoSuchUnit" {
+			return
+		}
+
+		if stopErr != nil {
+			err = errors.Join(
+				err,
+				fmt.Errorf("stopping incomplete systemd scope %s: %w", unitName, stopErr),
+			)
+		}
+	}()
+
+	if err := mgr.RetryOnDisconnectContext(ctx, func(c *systemdDbus.Conn) error {
 		_, err = c.StartTransientUnitContext(ctx, unitName, "replace", properties, ch)
+		submitted = err == nil
 
 		return err
 	}); err != nil {
 		return fmt.Errorf("start transient unit %q: %w", unitName, err)
 	}
 
-	// Wait for the job status.
+	// Wait for completion; the deferred stop cancels incomplete scope creation.
+	timer := time.NewTimer(time.Minute * 6)
+	defer timer.Stop()
+
 	select {
 	case s := <-ch:
 		close(ch)
@@ -63,7 +98,14 @@ func RunUnderSystemdScope(
 				s,
 			)
 		}
-	case <-time.After(time.Minute * 6):
+	case <-ctx.Done():
+		return fmt.Errorf(
+			"canceled moving conmon with pid %d to systemd unit %s: %w",
+			pid,
+			unitName,
+			ctx.Err(),
+		)
+	case <-timer.C:
 		// This case is a work around to catch situations where the dbus library sends the
 		// request but it unexpectedly disappears. We set the timeout very high to make sure
 		// we wait as long as possible to catch situations where dbus is overwhelmed.

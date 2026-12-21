@@ -13,7 +13,7 @@ import (
 
 const InfraContainerName = "POD"
 
-func (r *Runtime) createContainerPlatform(c *Container, cgroupParent string, pid int) error {
+func (r *Runtime) createContainerPlatform(ctx context.Context, c *Container, cgroupParent string, pid int) error {
 	return nil
 }
 

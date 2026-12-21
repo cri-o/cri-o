@@ -3,6 +3,7 @@
 package cgmgr
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -75,6 +76,7 @@ type CgroupManager interface {
 	// It returns the cgroupfs parent that conmon was put into
 	// so that CRI-O can clean the parent cgroup of the newly added conmon once the process terminates (systemd handles this for us)
 	MoveConmonToCgroup(
+		ctx context.Context,
 		cid, cgroupParent, conmonCgroup string,
 		pid int,
 		resources *rspec.LinuxResources,
