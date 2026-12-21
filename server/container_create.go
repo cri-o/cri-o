@@ -449,6 +449,14 @@ func (s *Server) CreateContainer(
 		return nil, err
 	}
 
+	shutdownCtx, shutdownRelease, err := s.shutdownNotifier.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer shutdownRelease()
+
+	ctx = shutdownCtx
+
 	log.Infof(ctx, "Creating container: %s", oci.LabelsToDescription(req.GetConfig().GetLabels()))
 
 	// Check if image is a file. If it is a file it might be a checkpoint archive.
@@ -596,7 +604,10 @@ func (s *Server) CreateContainer(
 				return fmt.Errorf("failed to get runtime service for cleanup: %w", err)
 			}
 
-			if err := runtimeSvc.DeleteContainer(ctx, ctr.ID()); err != nil {
+			cleanupCtx, cleanupCancel := cleanupContext(ctx)
+			defer cleanupCancel()
+
+			if err := runtimeSvc.DeleteContainer(cleanupCtx, ctr.ID()); err != nil {
 				return fmt.Errorf("failed to cleanup container storage: %w", err)
 			}
 
@@ -649,7 +660,11 @@ func (s *Server) CreateContainer(
 		ctx,
 		"createCtr: removing container ID "+ctr.ID()+" from runtime",
 		func() error {
-			if err := s.ContainerServer.Runtime().DeleteContainer(ctx, newContainer); err != nil {
+			cleanupCtx, cleanupCancel := cleanupContext(ctx)
+			defer cleanupCancel()
+
+			if err := s.ContainerServer.Runtime().
+				DeleteContainer(cleanupCtx, newContainer); err != nil {
 				return fmt.Errorf("failed to delete container in runtime %s: %w", ctr.ID(), err)
 			}
 
@@ -662,6 +677,10 @@ func (s *Server) CreateContainer(
 	}
 
 	if isContextError(ctx.Err()) {
+		if s.shutdownNotifier.isClosed() {
+			return nil, ctx.Err()
+		}
+
 		if err := s.resourceStore.Put(ctr.Name(), newContainer, resourceCleaner); err != nil {
 			log.Errorf(
 				ctx,
@@ -669,6 +688,8 @@ func (s *Server) CreateContainer(
 				newContainer.ID(),
 				err,
 			)
+
+			return nil, ctx.Err()
 		}
 
 		log.Infof(

@@ -419,6 +419,9 @@ func (a *nriAPI) undoCreateContainer(
 		return
 	}
 
+	ctx, cancel := cleanupContext(ctx)
+	defer cancel()
+
 	pod := nriPodSandbox(ctx, criPod)
 	ctr := &criContainer{
 		api:  a,

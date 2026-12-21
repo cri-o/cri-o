@@ -59,9 +59,10 @@ func (s *Server) runPodSandbox(ctx context.Context, req *types.RunPodSandboxRequ
 	sboxId := sbox.ID()
 	sboxName := sbox.Name()
 	resourceCleaner := resourcestore.NewResourceCleaner()
+	storeResource := false
 	defer func() {
-		// no error, no need to cleanup
-		if retErr == nil || isContextError(retErr) {
+		// no error or work preserved for retry, no need to cleanup
+		if retErr == nil || storeResource {
 			return
 		}
 		if err := resourceCleaner.Cleanup(); err != nil {
@@ -169,7 +170,9 @@ func (s *Server) runPodSandbox(ctx context.Context, req *types.RunPodSandboxRequ
 		return nil, fmt.Errorf("creating pod sandbox with name %q: %w", sboxName, err)
 	}
 	resourceCleaner.Add(ctx, "runSandbox: removing pod sandbox from storage: "+sboxId, func() error {
-		return runtimeSvc.DeleteContainer(ctx, sboxId)
+		cleanupCtx, cleanupCancel := cleanupContext(ctx)
+		defer cleanupCancel()
+		return runtimeSvc.DeleteContainer(cleanupCtx, sboxId)
 	})
 
 	mountLabel := podContainer.MountLabel
@@ -413,7 +416,9 @@ func (s *Server) runPodSandbox(ctx context.Context, req *types.RunPodSandboxRequ
 		return nil, fmt.Errorf("failed to mount container %s in pod sandbox %s(%s): %w", containerName, sb.Name(), sboxId, err)
 	}
 	resourceCleaner.Add(ctx, "runSandbox: stopping storage container for sandbox "+sboxId, func() error {
-		if err := runtimeSvcStart.StopContainer(ctx, sboxId); err != nil {
+		cleanupCtx, cleanupCancel := cleanupContext(ctx)
+		defer cleanupCancel()
+		if err := runtimeSvcStart.StopContainer(cleanupCtx, sboxId); err != nil {
 			return fmt.Errorf("could not stop storage container: %s: %w", sboxId, err)
 		}
 		return nil
@@ -507,17 +512,19 @@ func (s *Server) runPodSandbox(ctx context.Context, req *types.RunPodSandboxRequ
 		return nil, err
 	}
 	resourceCleaner.Add(ctx, "runSandbox: stopping container "+container.ID(), func() error {
+		cleanupCtx, cleanupCancel := cleanupContext(ctx)
+		defer cleanupCancel()
 		// Clean-up steps from RemovePodSandbox
-		if err := s.stopContainer(ctx, container, stopTimeoutFromContext(ctx)); err != nil {
+		if err := s.stopContainer(cleanupCtx, container, stopTimeoutFromContext(cleanupCtx)); err != nil {
 			return fmt.Errorf("failed to stop container for removal")
 		}
 
 		log.Infof(ctx, "RunSandbox: deleting container %s", container.ID())
-		if err := s.ContainerServer.Runtime().DeleteContainer(ctx, container); err != nil {
+		if err := s.ContainerServer.Runtime().DeleteContainer(cleanupCtx, container); err != nil {
 			return fmt.Errorf("failed to delete container %s in pod sandbox %s: %w", container.Name(), sb.ID(), err)
 		}
 		log.Infof(ctx, "RunSandbox: writing container %s state to disk", container.ID())
-		if err := s.ContainerStateToDiskWithUpdate(ctx, container); err != nil {
+		if err := s.ContainerStateToDiskWithUpdate(cleanupCtx, container); err != nil {
 			return fmt.Errorf("failed to write container state %s in pod sandbox %s: %w", container.Name(), sb.ID(), err)
 		}
 		return nil
@@ -535,13 +542,14 @@ func (s *Server) runPodSandbox(ctx context.Context, req *types.RunPodSandboxRequ
 		return nil, err
 	}
 	resourceCleaner.Add(ctx, "runSandbox: stopping network for sandbox"+sb.ID(), func() error {
-		// use a new context to prevent an expired context from preventing a stop
-		if err := s.networkStop(context.Background(), sb); err != nil {
+		cleanupCtx, cleanupCancel := cleanupContext(ctx)
+		defer cleanupCancel()
+		if err := s.networkStop(cleanupCtx, sb); err != nil {
 			return fmt.Errorf("error stopping network on cleanup: %w", err)
 		}
 
 		// Now that we've succeeded in stopping the network, cleanup namespaces
-		log.Infof(ctx, nsCleanupDescription)
+		log.Infof(ctx, "%s", nsCleanupDescription)
 		return nsCleanupFunc()
 	})
 	if result != nil {
@@ -575,9 +583,14 @@ func (s *Server) runPodSandbox(ctx context.Context, req *types.RunPodSandboxRequ
 	}
 
 	if isContextError(ctx.Err()) {
+		if s.shutdownNotifier.isClosed() {
+			return nil, ctx.Err()
+		}
 		if err := s.resourceStore.Put(sboxName, sb, resourceCleaner); err != nil {
 			log.Errorf(ctx, "RunSandbox: failed to save progress of sandbox %s: %v", sboxId, err)
+			return nil, ctx.Err()
 		}
+		storeResource = true
 		log.Infof(ctx, "RunSandbox: context was either canceled or the deadline was exceeded: %v", ctx.Err())
 		return nil, ctx.Err()
 	}

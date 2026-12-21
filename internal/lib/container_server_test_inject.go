@@ -6,17 +6,26 @@
 package lib
 
 import (
+	"context"
+
 	cstorage "go.podman.io/storage"
 
+	"github.com/cri-o/cri-o/internal/lib/statsserver"
 	"github.com/cri-o/cri-o/internal/storage"
+	"github.com/cri-o/cri-o/pkg/config"
 )
 
 // NewContainerServerForTest creates a minimal ContainerServer for unit tests.
 func NewContainerServerForTest(store cstorage.Store) *ContainerServer {
-	return &ContainerServer{
+	c := &ContainerServer{
 		store:                     store,
+		config:                    &config.Config{},
+		monitorCh:                 make(chan struct{}),
 		mountOperationsInProgress: make(map[string]*mountOperation),
 	}
+	c.StatsServer = statsserver.New(context.Background(), c)
+
+	return c
 }
 
 // SetStorageRuntimeServer sets the runtime server for the ContainerServer.
