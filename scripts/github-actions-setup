@@ -49,7 +49,9 @@ prepare_system() {
 
     # enable necessary kernel modules
     sudo modprobe br_netfilter
-    sudo sysctl -p /etc/sysctl.conf
+    # the sysctls CRI-O needs are set explicitly below; loading the defaults
+    # file is optional and the runner image may not ship it
+    sudo sysctl -p /etc/sysctl.conf || true
 
     # enable necessary sysctls
     sudo sysctl -w net.ipv4.conf.all.route_localnet=1
