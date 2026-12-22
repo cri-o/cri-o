@@ -69,6 +69,7 @@ var _ = t.Describe("Status cgroup mount mode", func() {
 	AfterEach(afterEach)
 
 	It("should be advertised when the host supports writable cgroups", func() {
+		serverConfig.SetCheckpointRestore(false)
 		setupSUT()
 
 		hasNsdelegate, err := node.CgroupHasNsdelegate()
@@ -78,5 +79,15 @@ var _ = t.Describe("Status cgroup mount mode", func() {
 
 		Expect(err).ToNot(HaveOccurred())
 		Expect(response.GetFeatures().GetCgroupMountMode()).To(Equal(hasNsdelegate))
+	})
+
+	It("should not be advertised while checkpoint/restore is enabled", func() {
+		serverConfig.SetCheckpointRestore(true)
+		setupSUT()
+
+		response, err := sut.Status(context.Background(), &types.StatusRequest{})
+
+		Expect(err).ToNot(HaveOccurred())
+		Expect(response.GetFeatures().GetCgroupMountMode()).To(BeFalse())
 	})
 })

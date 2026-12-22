@@ -12,6 +12,7 @@ import (
 	"github.com/opencontainers/runtime-tools/generate"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 
+	"github.com/cri-o/cri-o/internal/config/node"
 	"github.com/cri-o/cri-o/internal/factory/container"
 	"github.com/cri-o/cri-o/internal/lib/sandbox"
 	"github.com/cri-o/cri-o/internal/storage"
@@ -57,7 +58,7 @@ func TestValidateWritableCgroupMount(t *testing.T) {
 			}}
 			usernsEnabled := !tc.rootless
 
-			err := validateWritableCgroupMount(config, usernsEnabled)
+			err := (&Server{}).validateWritableCgroupMount(config, usernsEnabled)
 
 			if tc.wantErr == "" {
 				if err != nil {
@@ -71,6 +72,22 @@ func TestValidateWritableCgroupMount(t *testing.T) {
 				t.Fatalf("got error %v, want an error containing %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestCheckWritableCgroupsSupportedCheckpointRestore(t *testing.T) {
+	if !node.CgroupIsV2() {
+		t.Skip("requires cgroup v2")
+	}
+
+	s := &Server{}
+	s.config.SetCheckpointRestore(true)
+
+	err := s.checkWritableCgroupsSupported()
+
+	wantErr := "checkpoint/restore support is enabled"
+	if err == nil || !strings.Contains(err.Error(), wantErr) {
+		t.Fatalf("got error %v, want an error containing %q", err, wantErr)
 	}
 }
 

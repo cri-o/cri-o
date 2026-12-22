@@ -1272,7 +1272,7 @@ func (s *Server) setupContainerMounts(
 	mountPoint, mountLabel string,
 	ociMounts, volumeMounts []rspec.Mount,
 ) error {
-	if err := validateWritableCgroupMount(ctr.Config(), containerIDMappings != nil); err != nil {
+	if err := s.validateWritableCgroupMount(ctr.Config(), containerIDMappings != nil); err != nil {
 		return err
 	}
 

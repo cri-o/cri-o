@@ -20,11 +20,11 @@ func validateCgroupMountMode(config *types.ContainerConfig) error {
 	return nil
 }
 
-func validateWritableCgroupMount(_ *types.ContainerConfig, _ bool) error {
+func (s *Server) validateWritableCgroupMount(_ *types.ContainerConfig, _ bool) error {
 	return nil
 }
 
-func checkWritableCgroupsSupported() error {
+func (s *Server) checkWritableCgroupsSupported() error {
 	return errors.New("writable cgroups require Linux")
 }
 

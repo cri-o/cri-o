@@ -42,7 +42,7 @@ func validateCgroupMountMode(config *types.ContainerConfig) error {
 	}
 }
 
-func validateWritableCgroupMount(
+func (s *Server) validateWritableCgroupMount(
 	config *types.ContainerConfig,
 	usernsEnabled bool,
 ) error {
@@ -61,12 +61,20 @@ func validateWritableCgroupMount(
 		)
 	}
 
-	return checkWritableCgroupsSupported()
+	return s.checkWritableCgroupsSupported()
 }
 
-func checkWritableCgroupsSupported() error {
+func (s *Server) checkWritableCgroupsSupported() error {
 	if !node.CgroupIsV2() {
 		return errors.New("writable cgroups require cgroup v2")
+	}
+
+	// CRIU can clear nsdelegate from the host's cgroup mount.
+	// See https://github.com/checkpoint-restore/criu/issues/3029.
+	if s.config.CheckpointRestore() {
+		return errors.New(
+			"writable cgroups cannot be used while checkpoint/restore support is enabled, set container_level_enabled to \"none\"",
+		)
 	}
 
 	hasNsdelegate, err := node.CgroupHasNsdelegate()

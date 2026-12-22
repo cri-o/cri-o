@@ -587,7 +587,7 @@ func New(
 		artifactStore:            artifactStore,
 	}
 
-	if err := checkWritableCgroupsSupported(); err != nil {
+	if err := s.checkWritableCgroupsSupported(); err != nil {
 		log.Infof(ctx, "Not advertising the CRI cgroup mount mode: %v", err)
 	} else {
 		s.cgroupMountModeSupported = true

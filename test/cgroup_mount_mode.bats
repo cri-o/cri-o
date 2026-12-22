@@ -62,7 +62,7 @@ function assert_cgroup_writable() {
 	if [[ -n "$CONTAINER_UID_MAPPINGS" ]]; then
 		skip "writable cgroups are not supported for host-network containers in a user namespace"
 	fi
-	start_crio
+	CONTAINER_CHECKPOINT_RESTORE_LEVEL="none" start_crio
 	write_host_network_sandbox_config
 	write_host_network_container_config 2
 
@@ -70,6 +70,21 @@ function assert_cgroup_writable() {
 	assert_cgroup_writable "$ctr_id"
 	output=$(crictl exec --sync "$ctr_id" cat /proc/self/cgroup)
 	[[ "$output" == "0::/" ]]
+}
+
+@test "cgroup mount mode read-write is rejected while checkpoint/restore is enabled" {
+	requires_crictl "1.38"
+	# CRI-O disables checkpoint/restore support when criu is not installed.
+	if ! command -v criu > /dev/null; then
+		skip "requires criu"
+	fi
+	CONTAINER_CHECKPOINT_RESTORE_LEVEL="checkpoint_only" start_crio
+	pod_id=$(crictl runp "$TESTDATA/sandbox_config.json")
+	jq '.linux.security_context.cgroup_mount_mode = 2' \
+		"$TESTDATA/container_sleep.json" > "$newconfig"
+
+	run ! crictl create "$pod_id" "$newconfig" "$TESTDATA/sandbox_config.json"
+	[[ "$output" == *"writable cgroups cannot be used while checkpoint/restore support is enabled"* ]]
 }
 
 @test "cgroup mount mode read-write rejects host-network containers in a user namespace" {
