@@ -105,6 +105,11 @@ type Server struct {
 
 	// securityProfiles holds the security profiles pulled as OCI artifacts.
 	securityProfiles *securityprofile.Store
+
+	// shutdownNotifier controls whether new workload starts are admitted.
+	shutdownNotifier shutdownNotifier
+	shutdownOnce     sync.Once
+	shutdownErr      error
 }
 
 // pullArguments are used to identify a pullOperation via an input image name and
@@ -128,6 +133,17 @@ type pullOperation struct {
 	imageRef string
 	// err is the error indicating if the pull operation has succeeded or not.
 	err error
+}
+
+// CloseAdmission refuses new starts and cancels in-flight ones.
+func (s *Server) CloseAdmission() {
+	s.shutdownNotifier.close()
+}
+
+// WatchHostShutdown observes the system manager and closes admission when the
+// host starts shutting down.
+func (s *Server) WatchHostShutdown(ctx context.Context) {
+	s.shutdownNotifier.run(ctx)
 }
 
 // StopStreamServer stops the stream server.
@@ -407,8 +423,29 @@ func (s *Server) deleteOrphanedImageVolumes(ctx context.Context, imageVolumes ma
 
 // Shutdown attempts to shut down the server's storage cleanly.
 func (s *Server) Shutdown(ctx context.Context) error {
+	s.shutdownOnce.Do(func() {
+		s.shutdownErr = s.shutdown(ctx)
+	})
+
+	return s.shutdownErr
+}
+
+func (s *Server) shutdown(ctx context.Context) error {
+	s.CloseAdmission()
 	s.config.CNIManagerShutdown()
 	s.resourceStore.Close()
+
+	// Do not finalize resources while an admitted handler can still use them.
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+
+	if err := s.shutdownNotifier.wait(shutdownCtx); err != nil {
+		return fmt.Errorf("waiting for in-flight starts before shutdown: %w", err)
+	}
+
+	if err := s.resourceStore.Wait(shutdownCtx); err != nil {
+		return fmt.Errorf("waiting for cached resource cleanup before shutdown: %w", err)
+	}
 
 	if err := s.ContainerServer.Shutdown(); err != nil {
 		return err

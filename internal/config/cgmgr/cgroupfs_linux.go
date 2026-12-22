@@ -3,6 +3,7 @@
 package cgmgr
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path"
@@ -209,6 +210,7 @@ func (m *CgroupfsManager) RemoveSandboxCgManager(sbID string) {
 // It returns the cgroupfs parent that conmon was put into
 // so that CRI-O can clean the cgroup path of the newly added conmon once the process terminates (systemd handles this for us).
 func (*CgroupfsManager) MoveConmonToCgroup(
+	_ context.Context,
 	cid, cgroupParent, conmonCgroup string,
 	pid int,
 	resources *rspec.LinuxResources,

@@ -264,11 +264,22 @@ func (r *runtimePod) CreateContainer(
 	c *Container,
 	cgroupParent string,
 	restore bool,
-) error {
+) (retErr error) {
 	// If this container is the infra container or spoofed,
 	// then it is the pod container and we move conmonrs
 	// to the right configured cgroup.
 	if c.IsInfra() || c.Spoofed() {
+		defer func() {
+			if retErr != nil {
+				if err := r.oci.cleanupFailedPodCreate(ctx, c, r, r.client); err != nil {
+					retErr = errors.Join(
+						retErr,
+						fmt.Errorf("cleaning up failed pod creation: %w", err),
+					)
+				}
+			}
+		}()
+
 		v, err := r.client.Version(ctx)
 		if err != nil {
 			return fmt.Errorf(
@@ -288,7 +299,12 @@ func (r *runtimePod) CreateContainer(
 		)
 
 		// Platform specific container setup
-		if err := r.oci.createContainerPlatform(c, cgroupParent, int(v.ProcessID)); err != nil {
+		if err := r.oci.createContainerPlatform(
+			ctx,
+			c,
+			cgroupParent,
+			int(v.ProcessID),
+		); err != nil {
 			return fmt.Errorf("create container for platform: %w", err)
 		}
 	}
@@ -466,6 +482,26 @@ func (r *runtimePod) DeleteContainer(ctx context.Context, c *Container) error {
 	// Shutdown the runtime if the infra container is being deleted
 	if c.IsInfra() {
 		return shutdownConmonServer(ctx, r.client)
+	}
+
+	return nil
+}
+
+func (r *Runtime) cleanupFailedPodCreate(
+	ctx context.Context,
+	c *Container,
+	impl RuntimeImpl,
+	client conmonServerStopper,
+) error {
+	if err := shutdownConmonServer(ctx, client); err != nil {
+		return err
+	}
+
+	r.runtimeImplMapMutex.Lock()
+	defer r.runtimeImplMapMutex.Unlock()
+
+	if r.runtimeImplMap[c.ID()] == impl {
+		delete(r.runtimeImplMap, c.ID())
 	}
 
 	return nil

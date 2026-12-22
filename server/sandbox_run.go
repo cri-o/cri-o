@@ -87,8 +87,14 @@ func (s *Server) RunPodSandbox(
 		)
 	}
 
+	shutdownCtx, shutdownRelease, err := s.shutdownNotifier.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer shutdownRelease()
+
 	// platform dependent call
-	return s.runPodSandbox(ctx, req)
+	return s.runPodSandbox(shutdownCtx, req)
 }
 
 func convertPortMappings(in []*types.PortMapping) []*hostport.PortMapping {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"sync"
 	"syscall"
+	"time"
 
 	systemdDbus "github.com/coreos/go-systemd/v22/dbus"
 	dbus "github.com/godbus/dbus/v5"
@@ -49,12 +50,15 @@ func NewDbusConnManager(rootless bool) *DbusConnManager {
 	return &DbusConnManager{}
 }
 
-// getConnection lazily initializes and returns systemd dbus connection.
+// GetConnection lazily initializes and returns the systemd D-Bus connection.
 func (d *DbusConnManager) GetConnection() (*systemdDbus.Conn, error) {
-	// In the case where dbusC != nil
-	// Use the read lock the first time to ensure
-	// that Conn can be acquired at the same time.
-	dbusMu.RLock()
+	return d.getConnection(context.Background())
+}
+
+func (d *DbusConnManager) getConnection(ctx context.Context) (*systemdDbus.Conn, error) {
+	if err := lockContext(ctx, dbusMu.TryRLock); err != nil {
+		return nil, err
+	}
 
 	if conn := dbusC; conn != nil {
 		dbusMu.RUnlock()
@@ -64,17 +68,16 @@ func (d *DbusConnManager) GetConnection() (*systemdDbus.Conn, error) {
 
 	dbusMu.RUnlock()
 
-	// In the case where dbusC == nil
-	// Use write lock to ensure that only one
-	// will be created
-	dbusMu.Lock()
+	if err := lockContext(ctx, dbusMu.TryLock); err != nil {
+		return nil, err
+	}
 	defer dbusMu.Unlock()
 
 	if conn := dbusC; conn != nil {
 		return conn, nil
 	}
 
-	conn, err := d.newConnection()
+	conn, err := d.newConnection(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -84,20 +87,49 @@ func (d *DbusConnManager) GetConnection() (*systemdDbus.Conn, error) {
 	return conn, nil
 }
 
-func (d *DbusConnManager) newConnection() (*systemdDbus.Conn, error) {
+func (d *DbusConnManager) newConnection(ctx context.Context) (conn *systemdDbus.Conn, err error) {
+	// Cancel a stalled handshake, but don't tie the shared connection's lifetime to its first caller.
+	connCtx, cancel := context.WithCancel(context.Background())
+
+	stop := context.AfterFunc(ctx, cancel)
+	defer func() {
+		stop()
+
+		if ctx.Err() != nil {
+			if conn != nil {
+				conn.Close()
+				conn = nil
+			}
+
+			err = ctx.Err()
+		}
+
+		if err != nil {
+			cancel()
+		}
+	}()
+
 	if dbusRootless {
-		return newUserSystemdDbus()
+		return newUserSystemdDbus(connCtx)
 	}
 
-	return systemdDbus.NewWithContext(context.TODO())
+	return systemdDbus.NewWithContext(connCtx)
 }
 
 // RetryOnDisconnect calls op, and if the error it returns is about closed dbus
 // connection, the connection is re-established and the op is retried. This helps
 // with the situation when dbus is restarted and we have a stale connection.
 func (d *DbusConnManager) RetryOnDisconnect(op func(*systemdDbus.Conn) error) error {
+	return d.RetryOnDisconnectContext(context.Background(), op)
+}
+
+// RetryOnDisconnectContext also cancels connection setup and lock waits with ctx.
+func (d *DbusConnManager) RetryOnDisconnectContext(
+	ctx context.Context,
+	op func(*systemdDbus.Conn) error,
+) error {
 	for {
-		conn, err := d.GetConnection()
+		conn, err := d.getConnection(ctx)
 		if err != nil {
 			return err
 		}
@@ -115,18 +147,48 @@ func (d *DbusConnManager) RetryOnDisconnect(op func(*systemdDbus.Conn) error) er
 			return err
 		}
 		// dbus connection closed, we should reconnect and try again
-		d.resetConnection(conn)
+		if err := d.resetConnection(ctx, conn); err != nil {
+			return err
+		}
 	}
 }
 
 // resetConnection resets the connection to its initial state
 // (so it can be reconnected if necessary).
-func (d *DbusConnManager) resetConnection(conn *systemdDbus.Conn) {
-	dbusMu.Lock()
+func (d *DbusConnManager) resetConnection(ctx context.Context, conn *systemdDbus.Conn) error {
+	if err := lockContext(ctx, dbusMu.TryLock); err != nil {
+		return err
+	}
 	defer dbusMu.Unlock()
 
 	if dbusC != nil && dbusC == conn {
 		dbusC.Close()
 		dbusC = nil
+	}
+
+	return nil
+}
+
+func lockContext(ctx context.Context, tryLock func() bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if tryLock() {
+		return nil
+	}
+
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			if tryLock() {
+				return nil
+			}
+		}
 	}
 }

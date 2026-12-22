@@ -10,6 +10,7 @@
 package cgmgr
 
 import (
+	context "context"
 	reflect "reflect"
 
 	stats "github.com/cri-o/cri-o/internal/lib/stats"
@@ -145,18 +146,18 @@ func (mr *MockCgroupManagerMockRecorder) IsSystemd() *gomock.Call {
 }
 
 // MoveConmonToCgroup mocks base method.
-func (m *MockCgroupManager) MoveConmonToCgroup(cid, cgroupParent, conmonCgroup string, pid int, resources *specs.LinuxResources) (string, error) {
+func (m *MockCgroupManager) MoveConmonToCgroup(ctx context.Context, cid, cgroupParent, conmonCgroup string, pid int, resources *specs.LinuxResources) (string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "MoveConmonToCgroup", cid, cgroupParent, conmonCgroup, pid, resources)
+	ret := m.ctrl.Call(m, "MoveConmonToCgroup", ctx, cid, cgroupParent, conmonCgroup, pid, resources)
 	ret0, _ := ret[0].(string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // MoveConmonToCgroup indicates an expected call of MoveConmonToCgroup.
-func (mr *MockCgroupManagerMockRecorder) MoveConmonToCgroup(cid, cgroupParent, conmonCgroup, pid, resources any) *gomock.Call {
+func (mr *MockCgroupManagerMockRecorder) MoveConmonToCgroup(ctx, cid, cgroupParent, conmonCgroup, pid, resources any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MoveConmonToCgroup", reflect.TypeOf((*MockCgroupManager)(nil).MoveConmonToCgroup), cid, cgroupParent, conmonCgroup, pid, resources)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MoveConmonToCgroup", reflect.TypeOf((*MockCgroupManager)(nil).MoveConmonToCgroup), ctx, cid, cgroupParent, conmonCgroup, pid, resources)
 }
 
 // Name mocks base method.
