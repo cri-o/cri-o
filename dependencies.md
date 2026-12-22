@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Tue, 22 Dec 2026 03:07:42 UTC for commit [1967ddb][0]._
+_Generated on Tue, 22 Dec 2026 16:41:18 UTC for commit [10cd107][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/1967ddb53c64b4094f940be86bd66150611e59ac
+[0]: https://github.com/cri-o/cri-o/commit/10cd107d55ec926067188ac6470742c7fd5a940f
 
 ## Outdated Dependencies
 
@@ -11,7 +11,8 @@ _Generated on Tue, 22 Dec 2026 03:07:42 UTC for commit [1967ddb][0]._
 | github.com/checkpoint-restore/checkpointctl            | v1.6.0                             | v1.7.0                             | true   | true             |
 | github.com/containerd/containerd/api                   | v1.10.0                            | v1.12.0                            | true   | true             |
 | github.com/containers/conmon                           | v2.0.20+incompatible               | v2.2.1+incompatible                | true   | true             |
-| github.com/kata-containers/kata-containers/src/runtime | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261221120010-ec00c4dc48d5 | true   | true             |
+| github.com/intel/goresctrl                             | v0.14.0                            | v0.15.0                            | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261222143951-81a26f712e4b | true   | true             |
 | github.com/onsi/ginkgo/v2                              | v2.36.0                            | v2.40.0                            | true   | true             |
 | github.com/onsi/gomega                                 | v1.45.0                            | v1.47.2                            | true   | true             |
 | go.podman.io/common                                    | v0.68.1                            | v0.70.0                            | true   | true             |
@@ -26,7 +27,7 @@ _Generated on Tue, 22 Dec 2026 03:07:42 UTC for commit [1967ddb][0]._
 | capnproto.org/go/capnp/v3                                                   | v3.1.0-alpha.2                        |                                    | false  | true             |
 | cel.dev/expr                                                                | v0.25.3                               | v0.27.0                            | false  | true             |
 | chainguard.dev/go-grpc-kit                                                  | v0.17.17                              | v0.22.0                            | false  | true             |
-| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.122                           | false  | true             |
+| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.123                           | false  | true             |
 | cloud.google.com/go                                                         | v0.123.0                              |                                    | false  | true             |
 | cloud.google.com/go/accessapproval                                          | v1.8.8                                | v1.16.0                            | false  | true             |
 | cloud.google.com/go/accesscontextmanager                                    | v1.9.7                                | v1.18.0                            | false  | true             |
@@ -300,9 +301,9 @@ _Generated on Tue, 22 Dec 2026 03:07:42 UTC for commit [1967ddb][0]._
 | github.com/go-openapi/jsonpointer                                           | v1.0.2                                | v1.0.4                             | false  | true             |
 | github.com/go-openapi/jsonreference                                         | v1.0.2                                | v1.0.4                             | false  | true             |
 | github.com/go-openapi/loads                                                 | v0.25.3                               | v0.27.0                            | false  | true             |
-| github.com/go-openapi/runtime                                               | v0.26.0                               | v0.35.0                            | false  | true             |
+| github.com/go-openapi/runtime                                               | v0.26.0                               | v0.35.1                            | false  | true             |
 | github.com/go-openapi/spec                                                  | v1.0.1                                | v1.0.4                             | false  | true             |
-| github.com/go-openapi/strfmt                                                | v0.27.4                               | v0.28.1                            | false  | true             |
+| github.com/go-openapi/strfmt                                                | v0.27.4                               | v0.28.2                            | false  | true             |
 | github.com/go-openapi/swag                                                  | v0.29.2                               | v0.31.0                            | false  | true             |
 | github.com/go-openapi/swag/cmdutils                                         | v0.29.2                               | v0.31.0                            | false  | true             |
 | github.com/go-openapi/swag/conv                                             | v0.29.2                               | v0.31.0                            | false  | true             |
@@ -368,7 +369,7 @@ _Generated on Tue, 22 Dec 2026 03:07:42 UTC for commit [1967ddb][0]._
 | github.com/inconshreveable/mousetrap                                        | v1.1.0                                |                                    | false  | true             |
 | github.com/insomniacslk/dhcp                                                | v0.0.0-20260719225207-c76316d4aa82    | v0.0.0-20261014062924-c6bb46ad3f3a | false  | true             |
 | github.com/intel-go/cpuid                                                   | v0.0.0-20210602155658-5747e5cec0d9    |                                    | false  | true             |
-| github.com/intel/goresctrl                                                  | v0.14.0                               |                                    | true   | true             |
+| github.com/intel/goresctrl                                                  | v0.14.0                               | v0.15.0                            | true   | true             |
 | github.com/jellydator/ttlcache/v3                                           | v3.4.0                                | v3.4.1                             | false  | true             |
 | github.com/jinzhu/copier                                                    | v0.4.0                                |                                    | false  | true             |
 | github.com/joho/godotenv                                                    | v1.5.1                                |                                    | false  | true             |
@@ -378,7 +379,7 @@ _Generated on Tue, 22 Dec 2026 03:07:42 UTC for commit [1967ddb][0]._
 | github.com/jpillora/backoff                                                 | v1.0.0                                | v1.1.0                             | false  | true             |
 | github.com/json-iterator/go                                                 | v1.1.12                               |                                    | true   | true             |
 | github.com/julienschmidt/httprouter                                         | v1.3.0                                |                                    | false  | true             |
-| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261221120010-ec00c4dc48d5 | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261222143951-81a26f712e4b | true   | true             |
 | github.com/kelseyhightower/envconfig                                        | v1.4.0                                |                                    | false  | true             |
 | github.com/keybase/go-keychain                                              | v0.0.1                                |                                    | false  | true             |
 | github.com/kisielk/errcheck                                                 | v1.5.0                                | v1.30.0                            | false  | true             |
@@ -401,8 +402,8 @@ _Generated on Tue, 22 Dec 2026 03:07:42 UTC for commit [1967ddb][0]._
 | github.com/maruel/natural                                                   | v1.3.0                                | v1.3.2                             | false  | true             |
 | github.com/mattn/go-colorable                                               | v0.1.14                               | v0.1.16                            | false  | true             |
 | github.com/mattn/go-isatty                                                  | v0.0.20                               | v0.0.24                            | false  | true             |
-| github.com/mattn/go-runewidth                                               | v0.0.23                               | v0.0.33                            | false  | true             |
-| github.com/mattn/go-shellwords                                              | v1.0.16                               | v1.0.17                            | false  | true             |
+| github.com/mattn/go-runewidth                                               | v0.0.23                               | v0.0.34                            | false  | true             |
+| github.com/mattn/go-shellwords                                              | v1.0.16                               | v1.0.18                            | false  | true             |
 | github.com/mattn/go-sqlite3                                                 | v1.14.44                              | v1.14.55                           | false  | true             |
 | github.com/matttproud/golang_protobuf_extensions                            | v1.0.4                                |                                    | false  | true             |
 | github.com/matttproud/golang_protobuf_extensions/v2                         | v2.0.0                                |                                    | false  | true             |
@@ -523,7 +524,7 @@ _Generated on Tue, 22 Dec 2026 03:07:42 UTC for commit [1967ddb][0]._
 | github.com/tchap/go-patricia/v2                                             | v2.3.3                                |                                    | false  | true             |
 | github.com/tetratelabs/wazero                                               | v1.11.0                               | v1.12.0                            | false  | true             |
 | github.com/thales-e-security/pool                                           | v0.0.2                                |                                    | false  | true             |
-| github.com/theupdateframework/go-tuf                                        | v0.7.0                                | v0.7.1                             | false  | true             |
+| github.com/theupdateframework/go-tuf                                        | v0.7.0                                | v0.7.2                             | false  | true             |
 | github.com/tidwall/gjson                                                    | v1.21.3                               | v1.22.0                            | false  | true             |
 | github.com/tidwall/match                                                    | v1.2.0                                | v1.2.2                             | false  | true             |
 | github.com/tidwall/pretty                                                   | v1.3.1                                | v1.3.2                             | false  | true             |
