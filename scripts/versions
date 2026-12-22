@@ -2,7 +2,7 @@
 declare -A VERSIONS=(
     ["cni-plugins"]=v1.10.0
     ["conmon"]=v2.2.1
-    ["cri-tools"]=d5a467e073b79a60cefd3ba5adc0964ca458b420
+    ["cri-tools"]=7adbe0ae539550fd1e709738fbaac2ef1681e84a
     ["crun"]=1.31
     ["runc"]=v1.5.3
     ["bats"]=v1.14.0
