@@ -467,3 +467,30 @@ func TestNetworkMetricsEnabled(t *testing.T) {
 		})
 	}
 }
+
+// TestSecondsCounterKeepsFraction verifies that seconds counters expose the
+// fractional value via double_value while keeping the truncated uint64 value.
+func TestSecondsCounterKeepsFraction(t *testing.T) {
+	t.Parallel()
+
+	ctr := newTestContainer(t)
+	cpuStats := cgroups.CpuStats{CpuUsage: cgroups.CpuUsage{UsageInUsermode: 1_500_000_000}}
+
+	for _, m := range generateContainerCPUMetrics(ctr, &cpuStats) {
+		if m.GetName() != "container_cpu_user_seconds_total" {
+			continue
+		}
+
+		if got := m.GetValue().GetValue(); got != 1 {
+			t.Errorf("value: got %d, want 1", got)
+		}
+
+		if got := m.GetDoubleValue().GetValue(); got != 1.5 {
+			t.Errorf("double_value: got %v, want 1.5", got)
+		}
+
+		return
+	}
+
+	t.Fatal("container_cpu_user_seconds_total not generated")
+}
