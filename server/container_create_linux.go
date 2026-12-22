@@ -1091,11 +1091,6 @@ func (s *Server) getSpecGen(
 ) *generate.Generator {
 	specgen := ctr.Spec()
 	specgen.HostSpecific = true
-	specgen.ClearProcessRlimits()
-
-	for _, u := range s.config.Ulimits() {
-		specgen.AddProcessRlimits(u.Name, u.Hard, u.Soft)
-	}
 
 	specgen.SetRootReadonly(ctr.ReadOnly(s.config.ReadOnly))
 

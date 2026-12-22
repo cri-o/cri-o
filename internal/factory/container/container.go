@@ -28,6 +28,7 @@ import (
 	"github.com/cri-o/cri-o/internal/config/device"
 	"github.com/cri-o/cri-o/internal/config/node"
 	"github.com/cri-o/cri-o/internal/config/nsmgr"
+	"github.com/cri-o/cri-o/internal/config/ulimits"
 	"github.com/cri-o/cri-o/internal/lib/constants"
 	"github.com/cri-o/cri-o/internal/log"
 	"github.com/cri-o/cri-o/internal/oci"
@@ -105,6 +106,11 @@ type Container interface {
 	// it takes the rspec mount object
 	// if there is already a mount at the path specified, it removes it.
 	SpecAddMount(rspec.Mount)
+
+	// SpecSetupUlimits sets the container's rlimits: the default ulimits
+	// first, then the CRI ulimits on top, a CRI ulimit overrides the
+	// default of the same name. The CRI ulimits are validated first.
+	SpecSetupUlimits(defaults []ulimits.Ulimit) error
 
 	// SpecAddAnnotations adds annotations to the spec.
 	SpecAddAnnotations(

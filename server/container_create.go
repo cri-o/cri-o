@@ -726,23 +726,7 @@ func (s *Server) createSandboxContainer(
 	// TODO: eventually, this should be in the container package, but it's going through a lot of churn
 	// and SpecAddAnnotations is already being passed too many arguments
 	// Filter early so any use of the annotations don't use the wrong values
-	if err := s.FilterDisallowedAnnotations(
-		sb.Annotations(),
-		ctr.Config().GetAnnotations(),
-		sb.RuntimeHandler(),
-	); err != nil {
-		return nil, err
-	}
-
-	// Labels are added as OCI annotations downstream, so filter them through
-	// the full annotation pipeline (internal + allowlist) to prevent injection.
-	// Must run before SpecAddAnnotations, which sets internal annotations that
-	// unfiltered labels could overwrite (maps are shared by reference).
-	if err := s.FilterDisallowedAnnotations(
-		sb.Annotations(),
-		ctr.Config().GetLabels(),
-		sb.RuntimeHandler(),
-	); err != nil {
+	if err := s.filterContainerAnnotations(ctr, sb); err != nil {
 		return nil, err
 	}
 
@@ -757,6 +741,11 @@ func (s *Server) createSandboxContainer(
 	securityContext := setContainerConfigSecurityContext(containerConfig)
 
 	specgen := s.getSpecGen(ctr, containerConfig)
+
+	// CRI ulimits override the default ulimits of the same name.
+	if err := ctr.SpecSetupUlimits(s.config.Ulimits()); err != nil {
+		return nil, err
+	}
 
 	imgInfo, err := s.resolveAndVerifyContainerImage(ctx, ctr, sb)
 	if err != nil {
@@ -1230,6 +1219,26 @@ func (s *Server) createSandboxContainer(
 	}
 
 	return ociContainer, nil
+}
+
+func (s *Server) filterContainerAnnotations(ctr container.Container, sb *sandbox.Sandbox) error {
+	if err := s.FilterDisallowedAnnotations(
+		sb.Annotations(),
+		ctr.Config().GetAnnotations(),
+		sb.RuntimeHandler(),
+	); err != nil {
+		return err
+	}
+
+	// Labels are added as OCI annotations downstream, so filter them through
+	// the full annotation pipeline (internal + allowlist) to prevent injection.
+	// Must run before SpecAddAnnotations, which sets internal annotations that
+	// unfiltered labels could overwrite (maps are shared by reference).
+	return s.FilterDisallowedAnnotations(
+		sb.Annotations(),
+		ctr.Config().GetLabels(),
+		sb.RuntimeHandler(),
+	)
 }
 
 func (s *Server) applyOCIHooks(
