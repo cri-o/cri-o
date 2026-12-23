@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Tue, 22 Dec 2026 16:41:18 UTC for commit [10cd107][0]._
+_Generated on Wed, 23 Dec 2026 16:06:53 UTC for commit [b6c6619][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/10cd107d55ec926067188ac6470742c7fd5a940f
+[0]: https://github.com/cri-o/cri-o/commit/b6c6619abd286db502e1a838fc534c51fa213600
 
 ## Outdated Dependencies
 
@@ -12,9 +12,9 @@ _Generated on Tue, 22 Dec 2026 16:41:18 UTC for commit [10cd107][0]._
 | github.com/containerd/containerd/api                   | v1.10.0                            | v1.12.0                            | true   | true             |
 | github.com/containers/conmon                           | v2.0.20+incompatible               | v2.2.1+incompatible                | true   | true             |
 | github.com/intel/goresctrl                             | v0.14.0                            | v0.15.0                            | true   | true             |
-| github.com/kata-containers/kata-containers/src/runtime | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261222143951-81a26f712e4b | true   | true             |
-| github.com/onsi/ginkgo/v2                              | v2.36.0                            | v2.40.0                            | true   | true             |
-| github.com/onsi/gomega                                 | v1.45.0                            | v1.47.2                            | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261223072012-deff91ebc926 | true   | true             |
+| github.com/onsi/ginkgo/v2                              | v2.36.0                            | v2.40.1                            | true   | true             |
+| github.com/onsi/gomega                                 | v1.45.0                            | v1.47.3                            | true   | true             |
 | go.podman.io/common                                    | v0.68.1                            | v0.70.0                            | true   | true             |
 | go.podman.io/image/v5                                  | v5.40.0                            | v5.42.1                            | true   | true             |
 | go.podman.io/storage                                   | v1.63.0                            | v1.65.1                            | true   | true             |
@@ -27,7 +27,7 @@ _Generated on Tue, 22 Dec 2026 16:41:18 UTC for commit [10cd107][0]._
 | capnproto.org/go/capnp/v3                                                   | v3.1.0-alpha.2                        |                                    | false  | true             |
 | cel.dev/expr                                                                | v0.25.3                               | v0.27.0                            | false  | true             |
 | chainguard.dev/go-grpc-kit                                                  | v0.17.17                              | v0.22.0                            | false  | true             |
-| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.123                           | false  | true             |
+| chainguard.dev/sdk                                                          | v0.1.55                               | v0.5.127                           | false  | true             |
 | cloud.google.com/go                                                         | v0.123.0                              |                                    | false  | true             |
 | cloud.google.com/go/accessapproval                                          | v1.8.8                                | v1.16.0                            | false  | true             |
 | cloud.google.com/go/accesscontextmanager                                    | v1.9.7                                | v1.18.0                            | false  | true             |
@@ -184,25 +184,25 @@ _Generated on Tue, 22 Dec 2026 16:41:18 UTC for commit [10cd107][0]._
 | github.com/armon/go-socks5                                                  | v0.0.0-20160902184237-e75332964ef5    |                                    | false  | true             |
 | github.com/asaskevich/govalidator                                           | v0.0.0-20230301143203-a9d515a09cc2    |                                    | false  | true             |
 | github.com/avast/retry-go/v4                                                | v4.7.0                                |                                    | false  | true             |
-| github.com/aws/aws-sdk-go-v2                                                | v1.41.7                               | v1.51.1                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/config                                         | v1.32.17                              | v1.34.2                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/credentials                                    | v1.19.16                              | v1.22.2                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/feature/ec2/imds                               | v1.18.23                              | v1.20.16                           | false  | true             |
-| github.com/aws/aws-sdk-go-v2/internal/configsources                         | v1.4.23                               | v1.5.19                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/internal/endpoints/v2                          | v2.7.23                               | v2.8.19                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/internal/v4a                                   | v1.4.24                               | v1.5.19                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding               | v1.13.9                               | v1.13.31                           | false  | true             |
-| github.com/aws/aws-sdk-go-v2/service/internal/presigned-url                 | v1.13.23                              | v1.14.19                           | false  | true             |
-| github.com/aws/aws-sdk-go-v2/service/kms                                    | v1.51.1                               | v1.65.2                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/service/signin                                 | v1.0.11                               | v1.16.2                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/service/sso                                    | v1.30.17                              | v1.41.2                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/service/ssooidc                                | v1.35.21                              | v1.46.2                            | false  | true             |
-| github.com/aws/aws-sdk-go-v2/service/sts                                    | v1.42.1                               | v1.57.2                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2                                                | v1.41.7                               | v1.51.2                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/config                                         | v1.32.17                              | v1.34.3                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/credentials                                    | v1.19.16                              | v1.22.3                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/feature/ec2/imds                               | v1.18.23                              | v1.20.17                           | false  | true             |
+| github.com/aws/aws-sdk-go-v2/internal/configsources                         | v1.4.23                               | v1.5.20                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/internal/endpoints/v2                          | v2.7.23                               | v2.8.20                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/internal/v4a                                   | v1.4.24                               | v1.5.20                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding               | v1.13.9                               | v1.13.32                           | false  | true             |
+| github.com/aws/aws-sdk-go-v2/service/internal/presigned-url                 | v1.13.23                              | v1.14.20                           | false  | true             |
+| github.com/aws/aws-sdk-go-v2/service/kms                                    | v1.51.1                               | v1.66.0                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/service/signin                                 | v1.0.11                               | v1.16.3                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/service/sso                                    | v1.30.17                              | v1.41.3                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/service/ssooidc                                | v1.35.21                              | v1.46.3                            | false  | true             |
+| github.com/aws/aws-sdk-go-v2/service/sts                                    | v1.42.1                               | v1.57.3                            | false  | true             |
 | github.com/aws/smithy-go                                                    | v1.25.1                               | v1.32.0                            | false  | true             |
 | github.com/beorn7/perks                                                     | v1.0.1                                |                                    | false  | true             |
 | github.com/blang/semver                                                     | v3.5.1+incompatible                   |                                    | false  | true             |
 | github.com/blang/semver/v4                                                  | v4.0.0                                |                                    | true   | true             |
-| github.com/brianvoe/gofakeit/v7                                             | v7.12.1                               | v7.19.2                            | false  | true             |
+| github.com/brianvoe/gofakeit/v7                                             | v7.12.1                               | v7.20.0                            | false  | true             |
 | github.com/buger/jsonparser                                                 | v1.6.1                                | v1.7.0                             | false  | true             |
 | github.com/bwesterb/go-ristretto                                            | v1.2.3                                | v1.2.4                             | false  | true             |
 | github.com/cenkalti/backoff/v4                                              | v4.3.0                                |                                    | false  | true             |
@@ -301,7 +301,7 @@ _Generated on Tue, 22 Dec 2026 16:41:18 UTC for commit [10cd107][0]._
 | github.com/go-openapi/jsonpointer                                           | v1.0.2                                | v1.0.4                             | false  | true             |
 | github.com/go-openapi/jsonreference                                         | v1.0.2                                | v1.0.4                             | false  | true             |
 | github.com/go-openapi/loads                                                 | v0.25.3                               | v0.27.0                            | false  | true             |
-| github.com/go-openapi/runtime                                               | v0.26.0                               | v0.35.1                            | false  | true             |
+| github.com/go-openapi/runtime                                               | v0.26.0                               | v0.36.0                            | false  | true             |
 | github.com/go-openapi/spec                                                  | v1.0.1                                | v1.0.4                             | false  | true             |
 | github.com/go-openapi/strfmt                                                | v0.27.4                               | v0.28.2                            | false  | true             |
 | github.com/go-openapi/swag                                                  | v0.29.2                               | v0.31.0                            | false  | true             |
@@ -379,7 +379,7 @@ _Generated on Tue, 22 Dec 2026 16:41:18 UTC for commit [10cd107][0]._
 | github.com/jpillora/backoff                                                 | v1.0.0                                | v1.1.0                             | false  | true             |
 | github.com/json-iterator/go                                                 | v1.1.12                               |                                    | true   | true             |
 | github.com/julienschmidt/httprouter                                         | v1.3.0                                |                                    | false  | true             |
-| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261222143951-81a26f712e4b | true   | true             |
+| github.com/kata-containers/kata-containers/src/runtime                      | v0.0.0-20250828155603-754f07cff239    | v0.0.0-20261223072012-deff91ebc926 | true   | true             |
 | github.com/kelseyhightower/envconfig                                        | v1.4.0                                |                                    | false  | true             |
 | github.com/keybase/go-keychain                                              | v0.0.1                                |                                    | false  | true             |
 | github.com/kisielk/errcheck                                                 | v1.5.0                                | v1.30.0                            | false  | true             |
@@ -452,8 +452,8 @@ _Generated on Tue, 22 Dec 2026 16:41:18 UTC for commit [10cd107][0]._
 | github.com/olekukonko/errors                                                | v1.2.0                                | v1.3.0                             | false  | true             |
 | github.com/olekukonko/ll                                                    | v0.1.6                                | v0.1.10                            | false  | true             |
 | github.com/olekukonko/tablewriter                                           | v1.1.5                                |                                    | false  | true             |
-| github.com/onsi/ginkgo/v2                                                   | v2.36.0                               | v2.40.0                            | true   | true             |
-| github.com/onsi/gomega                                                      | v1.45.0                               | v1.47.2                            | true   | true             |
+| github.com/onsi/ginkgo/v2                                                   | v2.36.0                               | v2.40.1                            | true   | true             |
+| github.com/onsi/gomega                                                      | v1.45.0                               | v1.47.3                            | true   | true             |
 | github.com/opencontainers/cgroups                                           | v0.1.2                                |                                    | true   | true             |
 | github.com/opencontainers/go-digest                                         | v1.0.0                                |                                    | true   | true             |
 | github.com/opencontainers/image-spec                                        | v1.1.1                                |                                    | true   | true             |
@@ -462,7 +462,7 @@ _Generated on Tue, 22 Dec 2026 16:41:18 UTC for commit [10cd107][0]._
 | github.com/opencontainers/runtime-tools                                     | v0.9.1-0.20260316125833-8a4db579f5c8  |                                    | true   | true             |
 | github.com/opencontainers/selinux                                           | v1.15.1                               |                                    | true   | true             |
 | github.com/opentracing/opentracing-go                                       | v1.2.0                                |                                    | false  | true             |
-| github.com/pandatix/go-abnf                                                 | v0.5.5                                |                                    | false  | true             |
+| github.com/pandatix/go-abnf                                                 | v0.5.5                                | v0.6.0                             | false  | true             |
 | github.com/pbnjay/memory                                                    | v0.0.0-20210728143218-7b4eea64cf58    |                                    | false  | true             |
 | github.com/pborman/getopt                                                   | v0.0.0-20170112200414-7148bc3a4c30    | v1.1.0                             | false  | true             |
 | github.com/pelletier/go-toml                                                | v1.9.5                                |                                    | false  | true             |
@@ -525,7 +525,7 @@ _Generated on Tue, 22 Dec 2026 16:41:18 UTC for commit [10cd107][0]._
 | github.com/tetratelabs/wazero                                               | v1.11.0                               | v1.12.0                            | false  | true             |
 | github.com/thales-e-security/pool                                           | v0.0.2                                |                                    | false  | true             |
 | github.com/theupdateframework/go-tuf                                        | v0.7.0                                | v0.7.2                             | false  | true             |
-| github.com/tidwall/gjson                                                    | v1.21.3                               | v1.22.0                            | false  | true             |
+| github.com/tidwall/gjson                                                    | v1.21.3                               | v1.22.1                            | false  | true             |
 | github.com/tidwall/match                                                    | v1.2.0                                | v1.2.2                             | false  | true             |
 | github.com/tidwall/pretty                                                   | v1.3.1                                | v1.3.2                             | false  | true             |
 | github.com/tidwall/sjson                                                    | v1.2.12                               |                                    | false  | true             |
@@ -543,7 +543,7 @@ _Generated on Tue, 22 Dec 2026 16:41:18 UTC for commit [10cd107][0]._
 | github.com/urfave/cli/v2                                                    | v2.27.7                               |                                    | true   | true             |
 | github.com/uwu-tools/magex                                                  | v0.10.1                               |                                    | false  | true             |
 | github.com/vbatts/tar-split                                                 | v0.12.3                               | v0.12.5                            | false  | true             |
-| github.com/vbauerster/mpb/v8                                                | v8.12.0                               | v8.17.0                            | false  | true             |
+| github.com/vbauerster/mpb/v8                                                | v8.12.0                               | v8.17.1                            | false  | true             |
 | github.com/vishvananda/netlink                                              | v1.3.1                                |                                    | true   | true             |
 | github.com/vishvananda/netns                                                | v0.0.5                                |                                    | false  | true             |
 | github.com/x448/float16                                                     | v0.8.4                                |                                    | false  | true             |
