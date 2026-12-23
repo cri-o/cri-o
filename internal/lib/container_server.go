@@ -377,6 +377,16 @@ func (c *ContainerServer) LoadSandbox(
 
 	privileged := isTrue(m.Annotations[annotations.PrivilegedRuntime])
 	hostNetwork := isTrue(m.Annotations[annotations.HostNetwork])
+	podNetwork := types.PodNetwork_POD_NETWORK_DEFAULT
+
+	if value, ok := m.Annotations[annotations.PodNetwork]; ok {
+		parsed, valid := types.PodNetwork_value[value]
+		if !valid {
+			return nil, fmt.Errorf("unknown pod network %q", value)
+		}
+
+		podNetwork = types.PodNetwork(parsed)
+	}
 
 	nsOpts := types.NamespaceOption{}
 	if err := json.Unmarshal(
@@ -433,6 +443,7 @@ func (c *ContainerServer) LoadSandbox(
 	sbox.SetHostname(m.Annotations[annotations.HostName])
 	sbox.SetPortMappings(portMappings)
 	sbox.SetHostNetwork(hostNetwork)
+	sbox.SetPodNetwork(podNetwork)
 
 	usernsMode, _ := v2.GetAnnotationValue(m.Annotations, v2.UsernsMode)
 	sbox.SetUsernsMode(usernsMode)
@@ -450,20 +461,6 @@ func (c *ContainerServer) LoadSandbox(
 
 	sbox.SetNamespace(namespace)
 	sbox.SetKubeName(m.Annotations[annotations.KubeName])
-
-	runtimeSvc, err := c.StorageRuntimeServer(nil)
-	if err != nil {
-		return nil, fmt.Errorf("get storage runtime service for sandbox %s: %w", id, err)
-	}
-
-	storageMetadata, err := runtimeSvc.GetContainerMetadata(id)
-	if err != nil {
-		return nil, fmt.Errorf("get storage metadata for sandbox %s: %w", id, err)
-	}
-
-	if storageMetadata.NetworkIsolated {
-		sbox.SetPodNetwork(types.PodNetwork_POD_NETWORK_ISOLATED)
-	}
 
 	sb, err = sbox.GetSandbox()
 	if err != nil {

@@ -9,7 +9,6 @@ import (
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 
 	"github.com/cri-o/cri-o/internal/oci"
-	"github.com/cri-o/cri-o/internal/storage"
 )
 
 // The actual test suite.
@@ -78,8 +77,6 @@ var _ = t.Describe("ListPodSandbox", func() {
 			// Given
 			mockDirs(testManifest)
 			createDummyState()
-			runtimeServerMock.EXPECT().GetContainerMetadata(sandboxID).
-				Return(storage.RuntimeContainerMetadata{}, nil)
 
 			_, err := sut.LoadSandbox(context.Background(), sandboxID)
 			Expect(err).ToNot(HaveOccurred())
@@ -100,8 +97,6 @@ var _ = t.Describe("ListPodSandbox", func() {
 			// Given
 			mockDirs(testManifest)
 			createDummyState()
-			runtimeServerMock.EXPECT().GetContainerMetadata(sandboxID).
-				Return(storage.RuntimeContainerMetadata{}, nil)
 
 			sb, err := sut.LoadSandbox(context.Background(), sandboxID)
 			Expect(err).ToNot(HaveOccurred())
@@ -127,8 +122,6 @@ var _ = t.Describe("ListPodSandbox", func() {
 			// Given
 			mockDirs(testManifest)
 			createDummyState()
-			runtimeServerMock.EXPECT().GetContainerMetadata(sandboxID).
-				Return(storage.RuntimeContainerMetadata{}, nil)
 
 			_, err := sut.LoadSandbox(context.Background(), sandboxID)
 			Expect(err).ToNot(HaveOccurred())

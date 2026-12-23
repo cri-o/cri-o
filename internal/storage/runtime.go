@@ -165,8 +165,6 @@ type RuntimeContainerMetadata struct {
 	// Pod is true if this is the pod's infrastructure container.
 	Pod        bool `json:"pod,omitempty"`        // Applicable to both PodSandboxes and Containers
 	Privileged bool `json:"privileged,omitempty"` // Applicable to both PodSandboxes and Containers
-	// Keep network ownership independent of OCI annotations supplied by runtime handlers.
-	NetworkIsolated bool `json:"network-isolated,omitempty"`
 	// ImageVolumeOf is the ID of the container using this container as an
 	// image volume. Image volumes are neither pod sandboxes nor containers
 	// from the CRI point of view.

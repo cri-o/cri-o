@@ -735,7 +735,7 @@ func (s *Server) runPodSandbox(
 	// TODO: Pass interface instead of individual field.
 	s.resourceStore.SetStageForResource(ctx, sboxName, "sandbox spec configuration")
 
-	if err := s.setPodSandboxMetadata(ctx, sbox, result.mountLabel); err != nil {
+	if err := s.setPodSandboxMountLabel(ctx, sbox, result.mountLabel); err != nil {
 		return nil, err
 	}
 
@@ -2174,6 +2174,9 @@ func (s *Server) finalizeSandboxSpec(
 	securityContext *types.LinuxSandboxSecurityContext,
 ) {
 	g.SetRootPath(mountPoint)
+
+	// Persist the validated mode after runtime handler defaults have been merged.
+	g.AddAnnotation(annotations.PodNetwork, sb.PodNetwork().String())
 
 	if os.Getenv(rootlessEnvName) != "" {
 		makeOCIConfigurationRootless(g)

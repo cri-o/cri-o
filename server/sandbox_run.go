@@ -153,7 +153,7 @@ func getHostname(id, hostname string, hostNetwork bool) (string, error) {
 	return hostname, nil
 }
 
-func (s *Server) setPodSandboxMetadata(
+func (s *Server) setPodSandboxMountLabel(
 	ctx context.Context,
 	sbox libsandbox.Builder,
 	mountLabel string,
@@ -172,8 +172,6 @@ func (s *Server) setPodSandboxMetadata(
 	}
 
 	storageMetadata.SetMountLabel(mountLabel)
-	storageMetadata.NetworkIsolated = sbox.Config().GetPodNetwork() ==
-		types.PodNetwork_POD_NETWORK_ISOLATED
 
 	return runtimeSvc.SetContainerMetadata(sbox.ID(), &storageMetadata)
 }

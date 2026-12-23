@@ -37,6 +37,7 @@ var internalAnnotations = map[string]struct{}{
 	StdinOnce:          {},
 	Volumes:            {},
 	HostNetwork:        {},
+	PodNetwork:         {},
 	CNIResult:          {},
 	ContainerManager:   {},
 	CDIDevices:         {},
@@ -161,6 +162,9 @@ const (
 
 	// HostNetwork indicates whether the host network namespace is used or not.
 	HostNetwork = "io.kubernetes.cri-o.HostNetwork"
+
+	// PodNetwork records whether the sandbox is attached to the pod network.
+	PodNetwork = "io.kubernetes.cri-o.PodNetwork"
 
 	// CNIResult is the JSON string representation of the Result from CNI.
 	CNIResult = "io.kubernetes.cri-o.CNIResult"

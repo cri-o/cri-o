@@ -96,7 +96,7 @@ EOF
 		"$TESTDATA"/sandbox_config.json > "$pod_config"
 
 	pod_id=$(crictl runp --runtime network-test "$pod_config")
-	crictl inspectp "$pod_id" | jq -e '.info.runtimeSpec.annotations["io.kubernetes.cri-o.PodNetwork"] == "POD_NETWORK_DEFAULT"'
+	crictl inspectp "$pod_id" | jq -e '.info.runtimeSpec.annotations["io.kubernetes.cri-o.PodNetwork"] == "POD_NETWORK_ISOLATED"'
 	ctr_id=$(crictl create "$pod_id" "$TESTDATA"/container_sleep.json "$pod_config")
 	crictl start "$ctr_id"
 
