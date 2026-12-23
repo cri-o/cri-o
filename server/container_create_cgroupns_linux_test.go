@@ -187,6 +187,13 @@ func TestSetupCgroupNamespace(t *testing.T) {
 			wantCgroupns: new(false),
 		},
 		{
+			desc:           "NODE: READ_ONLY mount mode overrides a writable cgroup, non-privileged",
+			cgroupnsOpts:   &types.CgroupNamespace{Mode: types.NamespaceMode_NODE},
+			cgroupWritable: true,
+			mountMode:      types.CgroupMountMode_CGROUP_MOUNT_MODE_READ_ONLY,
+			wantCgroupns:   new(false),
+		},
+		{
 			desc:         "CONTAINER: READ_WRITE mount mode, non-privileged",
 			cgroupnsOpts: &types.CgroupNamespace{Mode: types.NamespaceMode_CONTAINER},
 			mountMode:    types.CgroupMountMode_CGROUP_MOUNT_MODE_READ_WRITE,

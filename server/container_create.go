@@ -449,6 +449,10 @@ func (s *Server) CreateContainer(
 		return nil, err
 	}
 
+	if err := validateCgroupMountMode(req.GetConfig()); err != nil {
+		return nil, err
+	}
+
 	log.Infof(ctx, "Creating container: %s", oci.LabelsToDescription(req.GetConfig().GetLabels()))
 
 	// Check if image is a file. If it is a file it might be a checkpoint archive.
@@ -987,6 +991,8 @@ func (s *Server) createSandboxContainer(
 		return nil, err
 	}
 
+	applyCgroupMountMode(specgen, containerConfig)
+
 	// Set hostname and add env for hostname
 	specgen.SetHostname(sb.Hostname())
 	specgen.AddProcessEnv("HOSTNAME", sb.Hostname())
@@ -1266,6 +1272,10 @@ func (s *Server) setupContainerMounts(
 	mountPoint, mountLabel string,
 	ociMounts, volumeMounts []rspec.Mount,
 ) error {
+	if err := s.validateWritableCgroupMount(ctr.Config(), containerIDMappings != nil); err != nil {
+		return err
+	}
+
 	rootUID, rootGID := 0, 0
 
 	if containerIDMappings != nil {
@@ -1296,6 +1306,10 @@ func (s *Server) setupContainerMounts(
 	mounts = append(mounts, ociMounts...)
 	mounts = append(mounts, volumeMounts...)
 	mounts = append(mounts, secretMounts...)
+
+	if err := validateCgroupMountNotCovered(ctr.Config(), mounts); err != nil {
+		return err
+	}
 
 	sort.Sort(orderedMounts(mounts))
 
@@ -2209,14 +2223,16 @@ func validateNodeCgroupnsMount(
 	securityContext *types.LinuxContainerSecurityContext,
 	cgroupWritable bool,
 ) error {
-	// Required by the CRI contract, even before CgroupMountMode is implemented.
+	// Required by the CRI contract.
 	if securityContext.GetCgroupMountMode() == types.CgroupMountMode_CGROUP_MOUNT_MODE_READ_WRITE {
 		return errors.New(
 			"cgroup mount mode READ_WRITE cannot be used with cgroup namespace mode NODE for a non-privileged container",
 		)
 	}
 
-	if cgroupWritable {
+	// An explicit read-only mode overrides the annotation and systemd defaults.
+	readOnly := securityContext.GetCgroupMountMode() == types.CgroupMountMode_CGROUP_MOUNT_MODE_READ_ONLY
+	if cgroupWritable && !readOnly {
 		return errors.New(
 			"writable cgroup filesystem cannot be used with cgroup namespace mode NODE for a non-privileged container",
 		)
