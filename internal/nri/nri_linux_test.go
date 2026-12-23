@@ -242,12 +242,14 @@ func TestPostUpdatePodSandbox(t *testing.T) {
 	// plugin sees it. Poll here rather than in require.Eventually, so an
 	// update error stops the test right away.
 	deadline := time.Now().Add(5 * time.Second)
+
 	for received := false; !received; {
 		require.NoError(t, l.UpdatePodSandbox(t.Context(), pod, nil, nil))
 
 		select {
 		case id := <-p.updates:
 			require.Equal(t, pod.GetId(), id)
+
 			received = true
 		case <-time.After(10 * time.Millisecond):
 			require.True(t, time.Now().Before(deadline), "plugin did not receive UpdatePodSandbox")
