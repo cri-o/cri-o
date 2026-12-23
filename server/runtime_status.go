@@ -43,6 +43,11 @@ func (s *Server) Status(
 			SupplementalGroupsPolicy:  true,
 			UserNamespacesHostNetwork: true,
 			MountOptions:              goruntime.GOOS == "linux",
+			// The CRI ulimits field is linux-only (KEP-5758): its names are
+			// Linux rlimits and the container factory rejects it on other
+			// platforms. The default_ulimits config applies everywhere and
+			// is not advertised here.
+			ContainerUlimits: goruntime.GOOS == "linux",
 			SeccompProfileOci: s.config.OCISeccompProfilesSupported() &&
 				s.securityProfiles.Available(),
 		},
