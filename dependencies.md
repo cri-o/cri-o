@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Wed, 23 Dec 2026 16:06:53 UTC for commit [b6c6619][0]._
+_Generated on Wed, 23 Dec 2026 17:44:11 UTC for commit [eeb163d][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/b6c6619abd286db502e1a838fc534c51fa213600
+[0]: https://github.com/cri-o/cri-o/commit/eeb163d3207ec3cf7be68c8b5ca6f2b73965a56a
 
 ## Outdated Dependencies
 
@@ -198,11 +198,11 @@ _Generated on Wed, 23 Dec 2026 16:06:53 UTC for commit [b6c6619][0]._
 | github.com/aws/aws-sdk-go-v2/service/sso                                    | v1.30.17                              | v1.41.3                            | false  | true             |
 | github.com/aws/aws-sdk-go-v2/service/ssooidc                                | v1.35.21                              | v1.46.3                            | false  | true             |
 | github.com/aws/aws-sdk-go-v2/service/sts                                    | v1.42.1                               | v1.57.3                            | false  | true             |
-| github.com/aws/smithy-go                                                    | v1.25.1                               | v1.32.0                            | false  | true             |
+| github.com/aws/smithy-go                                                    | v1.25.1                               | v1.32.1                            | false  | true             |
 | github.com/beorn7/perks                                                     | v1.0.1                                |                                    | false  | true             |
 | github.com/blang/semver                                                     | v3.5.1+incompatible                   |                                    | false  | true             |
 | github.com/blang/semver/v4                                                  | v4.0.0                                |                                    | true   | true             |
-| github.com/brianvoe/gofakeit/v7                                             | v7.12.1                               | v7.20.0                            | false  | true             |
+| github.com/brianvoe/gofakeit/v7                                             | v7.12.1                               | v7.20.1                            | false  | true             |
 | github.com/buger/jsonparser                                                 | v1.6.1                                | v1.7.0                             | false  | true             |
 | github.com/bwesterb/go-ristretto                                            | v1.2.3                                | v1.2.4                             | false  | true             |
 | github.com/cenkalti/backoff/v4                                              | v4.3.0                                |                                    | false  | true             |
@@ -478,7 +478,7 @@ _Generated on Wed, 23 Dec 2026 16:06:53 UTC for commit [b6c6619][0]._
 | github.com/proglottis/gpgme                                                 | v0.1.6                                |                                    | false  | true             |
 | github.com/prometheus/client_golang                                         | v1.25.0                               |                                    | true   | true             |
 | github.com/prometheus/client_model                                          | v0.6.3                                |                                    | false  | true             |
-| github.com/prometheus/common                                                | v0.73.1                               | v0.74.0                            | false  | true             |
+| github.com/prometheus/common                                                | v0.73.1                               | v0.75.0                            | false  | true             |
 | github.com/prometheus/otlptranslator                                        | v1.0.0                                |                                    | false  | true             |
 | github.com/prometheus/procfs                                                | v0.23.0                               |                                    | true   | true             |
 | github.com/rogpeppe/go-internal                                             | v1.16.0                               |                                    | false  | true             |
