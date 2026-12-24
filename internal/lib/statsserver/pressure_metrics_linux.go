@@ -1,20 +1,17 @@
 package statsserver
 
 import (
+	"time"
+
 	"github.com/opencontainers/cgroups"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 
 	"github.com/cri-o/cri-o/internal/oci"
 )
 
-func microSecondsToSeconds(microSeconds uint64) uint64 {
-	return microSeconds / 1e6
-}
-
 // generateContainerPressureMetrics generates metrics for pressure stalling events
 // It returns PSI Total time in seconds for each pressure type.
-// Because cAdvisor returns in seconds, we convert to seconds here, though we can't
-// return float64 because of the CRI API spec.
+// cAdvisor reports seconds, so we convert from microseconds here.
 // https://github.com/google/cadvisor/pull/3649/files#diff-583dd1a38478c42e7ee4f90a9c3dfb5fd8a07b82f57d4ed24fa6a98a5951a4e7R1754
 func generateContainerPressureMetrics(
 	ctr *oci.Container,
@@ -29,19 +26,17 @@ func generateContainerPressureMetrics(
 			&containerMetric{
 				desc: containerPressureCPUStalledSecondsTotal,
 				valueFunc: func() metricValues {
-					return metricValues{{
-						value:      microSecondsToSeconds(cpu.PSI.Full.Total),
-						metricType: types.MetricType_COUNTER,
-					}}
+					return metricValues{
+						secondsCounter(cpu.PSI.Full.Total, time.Second/time.Microsecond),
+					}
 				},
 			},
 			&containerMetric{
 				desc: containerPressureCPUWaitingSecondsTotal,
 				valueFunc: func() metricValues {
-					return metricValues{{
-						value:      microSecondsToSeconds(cpu.PSI.Some.Total),
-						metricType: types.MetricType_COUNTER,
-					}}
+					return metricValues{
+						secondsCounter(cpu.PSI.Some.Total, time.Second/time.Microsecond),
+					}
 				},
 			},
 		)
@@ -52,19 +47,17 @@ func generateContainerPressureMetrics(
 			&containerMetric{
 				desc: containerPressureMemoryStalledSecondsTotal,
 				valueFunc: func() metricValues {
-					return metricValues{{
-						value:      microSecondsToSeconds(memory.PSI.Full.Total),
-						metricType: types.MetricType_COUNTER,
-					}}
+					return metricValues{
+						secondsCounter(memory.PSI.Full.Total, time.Second/time.Microsecond),
+					}
 				},
 			},
 			&containerMetric{
 				desc: containerPressureMemoryWaitingSecondsTotal,
 				valueFunc: func() metricValues {
-					return metricValues{{
-						value:      microSecondsToSeconds(memory.PSI.Some.Total),
-						metricType: types.MetricType_COUNTER,
-					}}
+					return metricValues{
+						secondsCounter(memory.PSI.Some.Total, time.Second/time.Microsecond),
+					}
 				},
 			},
 		)
@@ -75,19 +68,17 @@ func generateContainerPressureMetrics(
 			&containerMetric{
 				desc: containerPressureIOStalledSecondsTotal,
 				valueFunc: func() metricValues {
-					return metricValues{{
-						value:      microSecondsToSeconds(blkio.PSI.Full.Total),
-						metricType: types.MetricType_COUNTER,
-					}}
+					return metricValues{
+						secondsCounter(blkio.PSI.Full.Total, time.Second/time.Microsecond),
+					}
 				},
 			},
 			&containerMetric{
 				desc: containerPressureIOWaitingSecondsTotal,
 				valueFunc: func() metricValues {
-					return metricValues{{
-						value:      microSecondsToSeconds(blkio.PSI.Some.Total),
-						metricType: types.MetricType_COUNTER,
-					}}
+					return metricValues{
+						secondsCounter(blkio.PSI.Some.Total, time.Second/time.Microsecond),
+					}
 				},
 			},
 		)

@@ -17,12 +17,26 @@ var (
 )
 
 type metricValue struct {
-	value      uint64
-	labels     []string
-	metricType types.MetricType
+	value uint64
+	// doubleValue carries the fractional value for metrics like *_seconds_total,
+	// value keeps the truncated integer for kubelets without double_value support.
+	doubleValue *types.DoubleValue
+	labels      []string
+	metricType  types.MetricType
 }
 
 type metricValues []metricValue
+
+// secondsCounter returns a counter for a duration given in units per second
+// (e.g. time.Second for nanoseconds), keeping sub-second precision.
+func secondsCounter(v uint64, unitsPerSecond time.Duration, labels ...string) metricValue {
+	return metricValue{
+		value:       v / uint64(unitsPerSecond),
+		doubleValue: &types.DoubleValue{Value: float64(v) / float64(unitsPerSecond)},
+		labels:      labels,
+		metricType:  types.MetricType_COUNTER,
+	}
+}
 
 type containerMetric struct {
 	desc      *types.MetricDescriptor
@@ -205,6 +219,7 @@ func computeMetrics(baseLabels []string, metrics []*containerMetric) []*types.Me
 				Timestamp:   time.Now().UnixNano(),
 				MetricType:  v.metricType,
 				Value:       &types.UInt64Value{Value: v.value},
+				DoubleValue: v.doubleValue,
 				LabelValues: labels,
 			}
 			calculatedMetrics = append(calculatedMetrics, newMetric)
