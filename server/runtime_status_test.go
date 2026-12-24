@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -29,6 +30,7 @@ var _ = t.Describe("Status", func() {
 			// Then
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response).NotTo(BeNil())
+			Expect(response.GetFeatures().GetContainerUlimits()).To(Equal(runtime.GOOS == "linux"))
 			Expect(len(response.GetStatus().GetConditions())).To(BeEquivalentTo(2))
 
 			for _, condition := range response.GetStatus().GetConditions() {

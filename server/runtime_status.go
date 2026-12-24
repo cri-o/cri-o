@@ -43,6 +43,7 @@ func (s *Server) Status(
 			SupplementalGroupsPolicy:  true,
 			UserNamespacesHostNetwork: true,
 			MountOptions:              goruntime.GOOS == "linux",
+			ContainerUlimits:          goruntime.GOOS == "linux",
 			CgroupMountMode:           s.cgroupMountModeSupported,
 			SeccompProfileOci: s.config.OCISeccompProfilesSupported() &&
 				s.securityProfiles.Available(),
