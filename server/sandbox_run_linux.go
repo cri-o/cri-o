@@ -2035,6 +2035,8 @@ func (s *Server) setupSandboxNetwork(
 		}
 
 		g.AddAnnotation(annotations.CNIResult, string(cniResultJSON))
+
+		sb.SetHostInterfaces(libsandbox.HostInterfacesFromCNIResult(resultCurrent))
 	}
 
 	return ips, nil
