@@ -57,17 +57,29 @@ func (s *Server) PullImage(
 
 	pullArgs.imageServer = defaultImageServer
 
+	// name is the name of the pod sandbox the image gets pulled for.
+	var name string
+
 	sc := req.GetSandboxConfig()
 	if sc != nil {
-		if sc.GetLinux() != nil {
-			pullArgs.sandboxCgroup = sc.GetLinux().GetCgroupParent()
-		}
-
-		var name string
-
 		if sc.GetMetadata() != nil {
 			pullArgs.namespace = sc.GetMetadata().GetNamespace()
 			name = libsandbox.PodName(sc.GetMetadata())
+		}
+
+		// Keep the pod in the deduplication key if the pull uses the
+		// credentials of the pod from a namespaced auth file, which other pods
+		// in the same namespace may not have, and keep the pod cgroup if the
+		// pull runs in it. Leave both out otherwise, so that pulls of the same
+		// image for different pods (for example replicas of a deployment) are
+		// done only once.
+		if s.namespacedAuthFileExists(ctx, image, pullArgs.namespace) {
+			pullArgs.namespacedAuth = true
+			pullArgs.pod = name
+		}
+
+		if s.config.SeparatePullCgroup == utils.PodCgroupName {
+			pullArgs.sandboxCgroup = sc.GetLinux().GetCgroupParent()
 		}
 
 		var sbErr error
@@ -129,40 +141,15 @@ func (s *Server) PullImage(
 
 	// We use the server's pullOperationsInProgress to record which images are
 	// currently being pulled. This allows for avoiding pulling the same image
-	// in parallel. Hence, if a given image is currently being pulled, we queue
-	// into the pullOperation's waitgroup and wait for the pulling goroutine to
-	// unblock us and re-use its results.
-	pullOp, pullInProcess := func() (pullOp *pullOperation, inProgress bool) {
-		s.pullOperationsLock.Lock()
-		defer s.pullOperationsLock.Unlock()
+	// in parallel. Hence, if a given image is currently being pulled, we wait
+	// for the pulling goroutine to finish and re-use its results.
+	pullOp, inProgress := s.startOrJoinPullOperation(ctx, &pullArgs, name)
+	if inProgress {
+		log.Debugf(ctx, "Waiting for in-progress pull of image: %s", image)
+	}
 
-		pullOp, inProgress = s.pullOperationsInProgress[pullArgs]
-		if !inProgress {
-			pullOp = &pullOperation{}
-			s.pullOperationsInProgress[pullArgs] = pullOp
-
-			storage.ImageBeingPulled.Store(pullArgs.image, true)
-			pullOp.wg.Add(1)
-		}
-
-		return pullOp, inProgress
-	}()
-
-	if !pullInProcess {
-		pullOp.err = errors.New("pullImage was aborted by a Go panic")
-
-		defer func() {
-			s.pullOperationsLock.Lock()
-			delete(s.pullOperationsInProgress, pullArgs)
-			storage.ImageBeingPulled.Delete(pullArgs.image)
-			pullOp.wg.Done()
-			s.pullOperationsLock.Unlock()
-		}()
-
-		pullOp.imageRef, pullOp.err = s.pullImage(ctx, &pullArgs)
-	} else {
-		// Wait for the pull operation to finish.
-		pullOp.wg.Wait()
+	if err := s.waitForPullOperation(ctx, pullOp); err != nil {
+		return nil, fmt.Errorf("pull image %s: %w", image, err)
 	}
 
 	if pullOp.err != nil {
@@ -178,6 +165,145 @@ func (s *Server) PullImage(
 	return &types.PullImageResponse{
 		ImageRef: pullOp.imageRef,
 	}, nil
+}
+
+// startOrJoinPullOperation returns the in-progress pull operation for the
+// provided arguments or starts a new one if none exists, counting the caller as
+// a waiter of it. Without a namespaced auth file, it also joins a pull of the
+// pod which uses one, because the file of the pod may have been consumed by
+// that pull already. A new pull runs in its own goroutine on a context which
+// keeps the values of ctx but not its cancellation, so that it continues for
+// the other waiters if its starter goes away.
+func (s *Server) startOrJoinPullOperation(
+	ctx context.Context,
+	pullArgs *pullArguments,
+	pod string,
+) (pullOp *pullOperation, inProgress bool) {
+	s.pullOperationsLock.Lock()
+	defer s.pullOperationsLock.Unlock()
+
+	// Prefer the pull of the pod with its auth file over a shared one, which
+	// may lack the credentials.
+	if !pullArgs.namespacedAuth && pod != "" {
+		podArgs := *pullArgs
+		podArgs.namespacedAuth = true
+		podArgs.pod = pod
+
+		if pullOp, inProgress = s.pullOperationsInProgress[podArgs]; inProgress {
+			pullOp.waiters++
+
+			return pullOp, true
+		}
+	}
+
+	if pullOp, inProgress = s.pullOperationsInProgress[*pullArgs]; inProgress {
+		pullOp.waiters++
+
+		return pullOp, true
+	}
+
+	pullCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	pullOp = &pullOperation{
+		args:    *pullArgs,
+		done:    make(chan struct{}),
+		cancel:  cancel,
+		waiters: 1,
+	}
+	s.pullOperationsInProgress[*pullArgs] = pullOp
+
+	s.imagePullsInProgress[pullArgs.image]++
+	storage.ImageBeingPulled.Store(pullArgs.image, true)
+
+	s.pullOperationsRunning.Add(1)
+
+	go s.runPullOperation(pullCtx, pullOp)
+
+	return pullOp, false
+}
+
+// runPullOperation runs the pull for a pull operation started by
+// startOrJoinPullOperation and releases its waiters afterwards.
+func (s *Server) runPullOperation(ctx context.Context, pullOp *pullOperation) {
+	defer s.pullOperationsRunning.Done()
+
+	pullOp.err = errors.New("pullImage was aborted by a Go panic")
+
+	defer s.finishPullOperation(ctx, pullOp)
+
+	pullOp.imageRef, pullOp.err = s.pullImage(ctx, &pullOp.args)
+}
+
+// finishPullOperation unregisters a pull operation and releases its waiters.
+func (s *Server) finishPullOperation(ctx context.Context, pullOp *pullOperation) {
+	s.pullOperationsLock.Lock()
+	defer s.pullOperationsLock.Unlock()
+
+	// A pull which all waiters left got unregistered already, and a new one
+	// may run for the same arguments.
+	if s.pullOperationsInProgress[pullOp.args] == pullOp {
+		delete(s.pullOperationsInProgress, pullOp.args)
+	}
+
+	image := pullOp.args.image
+
+	s.imagePullsInProgress[image]--
+	if s.imagePullsInProgress[image] == 0 {
+		delete(s.imagePullsInProgress, image)
+		storage.ImageBeingPulled.Delete(image)
+	}
+
+	if pullOp.waiters > 1 {
+		log.Debugf(
+			ctx,
+			"Sharing pull result of image %s with %d waiting callers",
+			image,
+			pullOp.waiters,
+		)
+	}
+
+	close(pullOp.done)
+	pullOp.cancel()
+}
+
+// waitForPullOperation waits for a pull operation to finish. It returns early
+// with the context error if the context of the waiting caller is done. The pull
+// continues for the other waiters then, and gets canceled if none is left.
+func (s *Server) waitForPullOperation(ctx context.Context, pullOp *pullOperation) error {
+	select {
+	case <-pullOp.done:
+		return nil
+	case <-ctx.Done():
+	}
+
+	// Prefer the result if the pull finished in the meantime.
+	select {
+	case <-pullOp.done:
+		return nil
+	default:
+	}
+
+	s.pullOperationsLock.Lock()
+	defer s.pullOperationsLock.Unlock()
+
+	pullOp.waiters--
+	if pullOp.waiters > 0 {
+		return ctx.Err()
+	}
+
+	log.Infof(
+		ctx,
+		"Canceling pull of image %s because all its callers went away",
+		pullOp.args.image,
+	)
+
+	// Let new callers start a new pull instead of joining the canceled one.
+	if s.pullOperationsInProgress[pullOp.args] == pullOp {
+		delete(s.pullOperationsInProgress, pullOp.args)
+	}
+
+	pullOp.cancel()
+
+	return ctx.Err()
 }
 
 // pullImage performs the actual pull operation of PullImage. Used to separate
@@ -202,7 +328,11 @@ func (s *Server) pullImage(ctx context.Context, pullArgs *pullArguments) (string
 		sourceCtx.SignaturePolicyPath,
 	)
 
-	if pullArgs.namespace != "" {
+	// Only use a namespaced auth file if it already existed when choosing the
+	// deduplication key, so that a pull shared between pods never uses the
+	// credentials of a single pod. A file written in the meantime is left
+	// for the pull of the pod it belongs to.
+	if pullArgs.namespacedAuth {
 		authCleanup, err := s.prepareTempAuthFile(
 			ctx,
 			&sourceCtx,
@@ -292,6 +422,31 @@ func (s *Server) contextForNamespace(namespace string) (imageTypes.SystemContext
 	return sysCtx, nil
 }
 
+// namespacedAuthFileExists returns true if the credential provider wrote an
+// auth file for the image in the namespace. It also returns true if this
+// cannot be determined, so that the pull does not get shared. If the path of
+// the file cannot be built, preparing the auth file reports that error. If
+// only the stat fails, the pull runs with the default credentials, like
+// without this check.
+func (s *Server) namespacedAuthFileExists(ctx context.Context, imageRef, namespace string) bool {
+	if namespace == "" {
+		return false
+	}
+
+	authFilePath, err := s.namespacedAuthFilePath(imageRef, namespace)
+	if err != nil {
+		log.Debugf(ctx, "Unable to get namespaced auth file path: %v", err)
+
+		return true
+	}
+
+	log.Debugf(ctx, "Looking for namespaced auth JSON file in: %s", authFilePath)
+
+	_, err = os.Stat(authFilePath)
+
+	return !errors.Is(err, os.ErrNotExist)
+}
+
 // namespacedAuthFilePath returns the path of the auth file the credential
 // provider writes for the image in the namespace.
 func (s *Server) namespacedAuthFilePath(imageRef, namespace string) (string, error) {
@@ -338,8 +493,6 @@ func (s *Server) prepareTempAuthFile(
 	if err != nil {
 		return cleanup, err
 	}
-
-	log.Debugf(ctx, "Looking for namespaced auth JSON file in: %s", authFilePath)
 
 	if _, err := os.Stat(authFilePath); err != nil {
 		return cleanup, nil
@@ -402,10 +555,6 @@ func (s *Server) pullImageCandidate(
 	// Collect pull progress metrics
 	progress := make(chan imageTypes.ProgressProperties)
 	defer close(progress)
-
-	if deadline, ok := ctx.Deadline(); ok {
-		log.Debugf(ctx, "Pull timeout is: %s", time.Until(deadline))
-	}
 
 	// Cancel the pull if no progress is made
 	pullCtx, cancel := context.WithCancel(ctx)
