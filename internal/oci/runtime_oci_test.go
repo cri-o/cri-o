@@ -2,9 +2,12 @@ package oci_test
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"math/rand"
 	"os"
 	"os/exec"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -471,3 +474,65 @@ func verifyContainerNotStopped(sut *oci.Container) {
 func inSeconds(d int64) time.Duration {
 	return time.Duration(d) * time.Second
 }
+
+// Reproduces https://github.com/cri-o/cri-o/issues/9419 when run with the
+// race detector: go test -race -tags test -run TestOci ./internal/oci/.
+var _ = t.Describe("UpdateContainerStatus", func() {
+	It("does not race with State readers", func() {
+		ctr := getTestContainer()
+		state := &oci.ContainerState{}
+		state.Pid = 1
+		Expect(state.SetInitPid(1)).To(Succeed())
+		state.Annotations = map[string]string{"io.kubernetes.cri-o.Name": "test"}
+		ctr.SetState(state)
+
+		// The decoded annotations are written into the state's Annotations map.
+		const ociState = `{"status": "running", "pid": 1, "annotations": {"io.kubernetes.cri-o.SandboxID": "sandbox"}}`
+
+		runner := runnerMock.NewMockCommandRunner(mockCtrl)
+		cmdrunner.SetMocked(runner)
+
+		defer cmdrunner.ResetPrependedCmd()
+
+		runner.EXPECT().Command(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(string, ...string) *exec.Cmd { return exec.Command("/bin/echo", "-n", ociState) },
+		).AnyTimes()
+
+		cfg, err := libconfig.DefaultConfig()
+		Expect(err).ToNot(HaveOccurred())
+
+		cfg.ContainerAttachSocketDir = t.MustTempDir("attach-socket")
+		r, err := oci.New(cfg)
+		Expect(err).ToNot(HaveOccurred())
+
+		runtime := oci.NewRuntimeOCI(r, &libconfig.RuntimeHandler{})
+
+		done := make(chan struct{})
+
+		var wg sync.WaitGroup
+
+		wg.Go(func() {
+			defer GinkgoRecover()
+
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					Expect(json.NewEncoder(io.Discard).Encode(ctr.State())).To(Succeed())
+				}
+			}
+		})
+
+		wg.Go(func() {
+			defer GinkgoRecover()
+			defer close(done)
+
+			for range 200 {
+				Expect(runtime.UpdateContainerStatus(context.Background(), ctr)).To(Succeed())
+			}
+		})
+
+		wg.Wait()
+	})
+})
