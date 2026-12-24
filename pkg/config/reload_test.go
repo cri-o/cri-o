@@ -3,6 +3,7 @@ package config_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -35,6 +36,45 @@ var _ = t.Describe("Config", func() {
 			err = os.WriteFile(filePath, []byte(newContents), 0)
 			Expect(err).ToNot(HaveOccurred())
 		}
+
+		It("should apply the reload overrides after the config files", func() {
+			// Given
+			modifyDefaultConfig(
+				`log_level = "info"`,
+				`log_level = "warn"`,
+			)
+			sut.SetReloadOverrides(func(c *config.Config) error {
+				Expect(c.LogLevel).To(Equal("warn"))
+
+				c.LogLevel = "debug"
+
+				return nil
+			})
+
+			// When
+			err := sut.Reload(context.Background())
+
+			// Then
+			Expect(err).ToNot(HaveOccurred())
+			Expect(sut.LogLevel).To(Equal("debug"))
+		})
+
+		It("should fail if the reload overrides fail", func() {
+			// Given
+			filePath := t.MustTempFile("config")
+			Expect(sut.ToFile(filePath)).To(Succeed())
+			Expect(sut.UpdateFromFile(context.Background(), filePath)).To(Succeed())
+
+			sut.SetReloadOverrides(func(*config.Config) error {
+				return errors.New("failed")
+			})
+
+			// When
+			err := sut.Reload(context.Background())
+
+			// Then
+			Expect(err).To(HaveOccurred())
+		})
 
 		It("should succeed without any config change", func() {
 			// Given

@@ -5,11 +5,16 @@ load helpers
 
 function setup() {
 	setup_test
-	start_crio
+	setup_crio
 
 	# the default log_level is `error` so we have to adapt it before running
 	# any tests to be able to see the `info` messages
 	replace_config "log_level" "debug"
+
+	# start without -l, a log level given on the command line would win over
+	# the config files on every reload
+	CRIO_LOG_LEVEL_FLAG="" start_crio_no_setup
+	check_images
 }
 
 function teardown() {
