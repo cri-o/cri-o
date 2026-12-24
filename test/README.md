@@ -64,6 +64,20 @@ Or you can just run them directly using bats
 sudo bats test
 ```
 
+#### Rootless cgroup placement
+
+Run the following test inside a rootless test node with the integration
+dependencies installed. UID 0 inside the node must map to an unprivileged user
+outside. The node needs a writable cgroup v2 mount with `memory` enabled in
+`/sys/fs/cgroup/cgroup.subtree_control`.
+
+```shell
+sudo -E ./test/test_runner.sh rootless_cgroupfs.bats
+```
+
+The test starts its own CRI-O with the cgroupfs manager and checks the running
+workload's cgroup and memory usage. It skips on a host-root test runner.
+
 #### Runtime selection
 
 Tests on the host will run with `runc` as the default runtime.

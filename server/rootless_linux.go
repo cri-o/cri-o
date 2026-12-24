@@ -24,7 +24,7 @@ func hasNetworkNamespace(config *rspec.Spec) bool {
 }
 
 func makeOCIConfigurationRootless(g *generate.Generator) {
-	// Resource limitations requires cgroup v2 delegation (https://rootlesscontaine.rs/getting-started/common/cgroup2/).
+	// Applying resource limits requires cgroup v2 delegation (https://rootlesscontaine.rs/getting-started/common/cgroup2/).
 	if r := g.Config.Linux.Resources; r != nil {
 		// cannot control device eBPF with rootless
 		r.Devices = nil
@@ -118,8 +118,6 @@ func makeOCIConfigurationRootless(g *generate.Generator) {
 		}
 		g.AddMount(sysMnt)
 	}
-
-	g.SetLinuxCgroupsPath("")
 }
 
 // getAvailableV2Controllers returns the entries in /sys/fs/cgroup/<SELF>/cgroup.controllers.
