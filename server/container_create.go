@@ -1532,7 +1532,7 @@ func (s *Server) setupBaseContainerMounts(
 		setupSystemdMounts(ctr.Spec())
 	}
 
-	return nil
+	return preserveHostCgroupMountOptions(ctr.Spec().Config, mountinfo.MountOf)
 }
 
 // configureSELinuxLabels determines the appropriate SELinux labels for a container based on its
