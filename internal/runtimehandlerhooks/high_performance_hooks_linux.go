@@ -340,6 +340,13 @@ func (h *HighPerformanceHooks) PreStart(
 		}
 	}
 
+	// The c-state and cpu freq governor settings are saved and restored per CPU, so only
+	// apply them to the exclusive CPUs: the shared CPUs are used by other containers too.
+	tunedSharedCPUs := ""
+	if sharedCPUsRequested {
+		tunedSharedCPUs = h.sharedCPUs
+	}
+
 	// Configure c-states for the container CPUs.
 	if configure, value := shouldCStatesBeConfigured(s.Annotations()); configure {
 		maxLatency, err := convertAnnotationToLatency(value)
@@ -356,7 +363,7 @@ func (h *HighPerformanceHooks) PreStart(
 				maxLatency,
 			)
 
-			if err := setCPUPMQOSResumeLatency(c, maxLatency); err != nil {
+			if err := setCPUPMQOSResumeLatency(c, maxLatency, tunedSharedCPUs); err != nil {
 				return fmt.Errorf("set CPU PM QOS resume latency: %w", err)
 			}
 		}
@@ -366,7 +373,7 @@ func (h *HighPerformanceHooks) PreStart(
 	if configure, value := shouldFreqGovernorBeConfigured(s.Annotations()); configure {
 		log.Infof(ctx, "Configure cpu freq governor for container %q to %q", c.ID(), value)
 		// Set the cpu freq governor to specified value.
-		if err := setCPUFreqGovernor(c, value); err != nil {
+		if err := setCPUFreqGovernor(c, value, tunedSharedCPUs); err != nil {
 			return fmt.Errorf("set CPU scaling governor: %w", err)
 		}
 	}
@@ -465,11 +472,16 @@ func (h *HighPerformanceHooks) PreStop(
 
 	// no need to reverse the cgroup CPU CFS quota setting as the pod cgroup will be deleted anyway
 
+	tunedSharedCPUs := ""
+	if requestedSharedCPUs(s.Annotations(), c.CRIContainer().GetMetadata().GetName()) {
+		tunedSharedCPUs = h.sharedCPUs
+	}
+
 	// Restore the c-state configuration for the container CPUs (only do this when the annotation is
 	// present - without the annotation we do not modify the c-state).
 	if configure, _ := shouldCStatesBeConfigured(s.Annotations()); configure {
 		// Restore the original resume latency value.
-		if err := setCPUPMQOSResumeLatency(c, ""); err != nil {
+		if err := setCPUPMQOSResumeLatency(c, "", tunedSharedCPUs); err != nil {
 			return fmt.Errorf("set CPU PM QOS resume latency: %w", err)
 		}
 	}
@@ -478,7 +490,7 @@ func (h *HighPerformanceHooks) PreStop(
 	// present - without the annotation we do not modify the governor).
 	if configure, _ := shouldFreqGovernorBeConfigured(s.Annotations()); configure {
 		// Restore the original scaling governor.
-		if err := setCPUFreqGovernor(c, ""); err != nil {
+		if err := setCPUFreqGovernor(c, "", tunedSharedCPUs); err != nil {
 			return fmt.Errorf("set CPU scaling governor: %w", err)
 		}
 	}
@@ -1212,24 +1224,48 @@ func getManagerByIndex(idx int, containerManagers []cgroups.Manager) (cgroups.Ma
 	return containerManagers[idx], nil
 }
 
-// setCPUPMQOSResumeLatency sets the pm_qos_resume_latency_us for a cpu and stores the original
-// value so it can be restored later. If the latency is an empty string, the original latency
-// value is restored.
-func setCPUPMQOSResumeLatency(c *oci.Container, latency string) error {
-	return doSetCPUPMQOSResumeLatency(c, latency, sysCPUDir, sysCPUSaveDir)
-}
-
-// doSetCPUPMQOSResumeLatency facilitates unit testing by allowing the directories to be specified as parameters.
-func doSetCPUPMQOSResumeLatency(c *oci.Container, latency, cpuDir, cpuSaveDir string) error {
+// containerCPUsExcludingShared returns the container CPUs without the given shared CPUs.
+// The shared CPUs are used by other containers as well, so per-CPU tuning that is saved
+// and restored on container start and stop must not be applied to them.
+func containerCPUsExcludingShared(c *oci.Container, sharedCPUs string) (cpuset.CPUSet, error) {
 	lspec := c.Spec().Linux
 	if lspec == nil ||
 		lspec.Resources == nil ||
 		lspec.Resources.CPU == nil ||
 		lspec.Resources.CPU.Cpus == "" {
-		return fmt.Errorf("find container %s CPUs", c.ID())
+		return cpuset.CPUSet{}, fmt.Errorf("find container %s CPUs", c.ID())
 	}
 
 	cpus, err := cpuset.Parse(lspec.Resources.CPU.Cpus)
+	if err != nil {
+		return cpuset.CPUSet{}, err
+	}
+
+	if sharedCPUs == "" {
+		return cpus, nil
+	}
+
+	sharedCPUSet, err := cpuset.Parse(sharedCPUs)
+	if err != nil {
+		return cpuset.CPUSet{}, fmt.Errorf("failed to parse shared cpus: %w", err)
+	}
+
+	return cpus.Difference(sharedCPUSet), nil
+}
+
+// setCPUPMQOSResumeLatency sets the pm_qos_resume_latency_us for a cpu and stores the original
+// value so it can be restored later. If the latency is an empty string, the original latency
+// value is restored.
+func setCPUPMQOSResumeLatency(c *oci.Container, latency, sharedCPUs string) error {
+	return doSetCPUPMQOSResumeLatency(c, latency, sharedCPUs, sysCPUDir, sysCPUSaveDir)
+}
+
+// doSetCPUPMQOSResumeLatency facilitates unit testing by allowing the directories to be specified as parameters.
+func doSetCPUPMQOSResumeLatency(
+	c *oci.Container,
+	latency, sharedCPUs, cpuDir, cpuSaveDir string,
+) error {
+	cpus, err := containerCPUsExcludingShared(c, sharedCPUs)
 	if err != nil {
 		return err
 	}
@@ -1318,21 +1354,13 @@ func isCPUGovernorSupported(governor, cpuDir string, cpu int) error {
 // setCPUFreqGovernor sets the scaling_governor for a cpu and stores the original
 // value so it can be restored later. If the governor is an empty string, the original
 // scaling_governor value is restored.
-func setCPUFreqGovernor(c *oci.Container, governor string) error {
-	return doSetCPUFreqGovernor(c, governor, sysCPUDir, sysCPUSaveDir)
+func setCPUFreqGovernor(c *oci.Container, governor, sharedCPUs string) error {
+	return doSetCPUFreqGovernor(c, governor, sharedCPUs, sysCPUDir, sysCPUSaveDir)
 }
 
 // doSetCPUFreqGovernor facilitates unit testing by allowing the directories to be specified as parameters.
-func doSetCPUFreqGovernor(c *oci.Container, governor, cpuDir, cpuSaveDir string) error {
-	lspec := c.Spec().Linux
-	if lspec == nil ||
-		lspec.Resources == nil ||
-		lspec.Resources.CPU == nil ||
-		lspec.Resources.CPU.Cpus == "" {
-		return fmt.Errorf("find container %s CPUs", c.ID())
-	}
-
-	cpus, err := cpuset.Parse(lspec.Resources.CPU.Cpus)
+func doSetCPUFreqGovernor(c *oci.Container, governor, sharedCPUs, cpuDir, cpuSaveDir string) error {
+	cpus, err := containerCPUsExcludingShared(c, sharedCPUs)
 	if err != nil {
 		return err
 	}
