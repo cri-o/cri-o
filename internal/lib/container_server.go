@@ -880,7 +880,7 @@ func (c *ContainerServer) ContainerStateToDisk(ctx context.Context, ctr *oci.Con
 
 	enc := json.NewEncoder(jsonSource)
 
-	return enc.Encode(ctr.State())
+	return enc.Encode(ctr.StateWithOpLock())
 }
 
 // ReserveContainerName holds a name for a container that is being created.

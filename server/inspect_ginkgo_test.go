@@ -4,13 +4,19 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/opencontainers/runtime-spec/specs-go"
+	"go.uber.org/mock/gomock"
 
 	"github.com/cri-o/cri-o/internal/oci"
+	runnerMock "github.com/cri-o/cri-o/test/mocks/cmdrunner"
+	"github.com/cri-o/cri-o/utils/cmdrunner"
 )
 
 var _ = t.Describe("Inspect", func() {
@@ -205,6 +211,71 @@ var _ = t.Describe("Inspect", func() {
 				Expect(recorder.Code).To(BeEquivalentTo(http.StatusConflict))
 			},
 		)
+
+		It("waits for an in-flight status refresh before unpausing", func() {
+			ctx := context.Background()
+
+			testContainer.SetState(&oci.ContainerState{
+				State: specs.State{Status: oci.ContainerStateRunning},
+			})
+			addContainerAndSandbox()
+
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+
+			runner := runnerMock.NewMockCommandRunner(mockCtrl)
+			cmdrunner.SetMocked(runner)
+
+			var calls sync.WaitGroup
+
+			defer cmdrunner.ResetPrependedCmd()
+			defer calls.Wait()
+			defer unblock()
+
+			gomock.InOrder(
+				runner.EXPECT().Command(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ string, _ ...string) *exec.Cmd {
+						close(entered)
+						<-release
+
+						return exec.Command("printf", "%s", "{\"status\":\"paused\",\"pid\":123}")
+					}),
+				runner.EXPECT().Command(gomock.Any(), gomock.Any()).
+					Return(exec.Command("true")),
+				runner.EXPECT().Command(gomock.Any(), gomock.Any()).
+					Return(exec.Command("printf", "%s", "{\"status\":\"running\",\"pid\":123}")),
+			)
+
+			refreshed := make(chan error, 1)
+
+			calls.Go(func() {
+				refreshed <- sut.Runtime().UpdateContainerStatus(ctx, testContainer)
+			})
+			Eventually(entered).WithTimeout(time.Second).Should(BeClosed())
+
+			started := make(chan struct{})
+			code := make(chan int, 1)
+
+			calls.Go(func() {
+				request := httptest.NewRequest(
+					http.MethodGet,
+					"/unpause/"+testContainer.ID(),
+					http.NoBody,
+				)
+
+				close(started)
+				mux.ServeHTTP(recorder, request)
+
+				code <- recorder.Code
+			})
+			Eventually(started).WithTimeout(time.Second).Should(BeClosed())
+			Consistently(code, 100*time.Millisecond).ShouldNot(Receive())
+
+			unblock()
+			Eventually(refreshed).WithTimeout(time.Second).Should(Receive(Succeed()))
+			Eventually(code).WithTimeout(time.Second).Should(Receive(Equal(http.StatusOK)))
+		})
 
 		It("should fail with empty on /unpause route", func() {
 			// Given

@@ -28,7 +28,7 @@ func (s *Server) UpdateContainerResources(
 		return nil, err
 	}
 
-	state := c.State()
+	state := c.StateWithOpLock()
 	if state.Status != oci.ContainerStateRunning && state.Status != oci.ContainerStateCreated {
 		return nil, fmt.Errorf(
 			"container %s is not running or created state: %s",
