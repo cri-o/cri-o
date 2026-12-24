@@ -28,7 +28,24 @@ func (s *Server) UpdatePodSandboxResources(
 		)
 	}
 
-	err = s.nri.updatePodSandbox(ctx, sb, req.GetOverhead(), req.GetResources())
+	// Persist the update only once the NRI plugins have accepted it, so a
+	// rejected update leaves the sandbox holding the previously applied
+	// values. The stored values are what late-connecting plugins are
+	// synchronized with, so they now carry the last accepted resize.
+	//
+	// The values are stored while the NRI lock is still held, which is the
+	// same lock that serializes plugin synchronization. A plugin
+	// synchronizing with the runtime therefore sees either the previous or
+	// the updated values, never a stale snapshot.
+	err = s.nri.updatePodSandbox(
+		ctx,
+		sb,
+		req.GetOverhead(),
+		req.GetResources(),
+		func() {
+			sb.SetPodLinuxOverheadAndResources(req.GetOverhead(), req.GetResources())
+		},
+	)
 	if err != nil {
 		return nil, err
 	}

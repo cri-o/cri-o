@@ -77,8 +77,13 @@ func (a *nriAPI) updatePodSandbox(
 	ctx context.Context,
 	criPod *sandbox.Sandbox,
 	overhead, resources *cri.LinuxContainerResources,
+	apply func(),
 ) error {
 	if !a.isEnabled() {
+		// Without NRI there is no plugin that could reject the request, so
+		// the accepted values can be applied right away.
+		apply()
+
 		return nil
 	}
 
@@ -89,6 +94,7 @@ func (a *nriAPI) updatePodSandbox(
 		pod,
 		fromCRILinuxResources(overhead),
 		fromCRILinuxResources(resources),
+		apply,
 	)
 }
 
