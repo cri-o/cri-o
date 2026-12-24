@@ -42,6 +42,85 @@ EOF
 	crictl rmp "$pod_id"
 }
 
+@test "pod network is ignored for host networking" {
+	if test -n "$CONTAINER_UID_MAPPINGS"; then
+		skip "userNS enabled"
+	fi
+
+	start_crio
+	pod_config="$TESTDIR/sandbox_hostnetwork.json"
+	jq '.pod_network = 1 | .linux.security_context.namespace_options.network = 2 | del(.hostname)' \
+		"$TESTDATA"/sandbox_config.json > "$pod_config"
+	ctr_id=$(crictl run "$TESTDATA"/container_sleep.json "$pod_config")
+	[[ $(crictl exec --sync "$ctr_id" readlink /proc/self/ns/net) == "$(readlink /proc/self/ns/net)" ]]
+}
+
+@test "pod network isolated sandbox starts without CNI configuration" {
+	setup_crio
+	mv "$CRIO_CNI_CONFIG/10-crio.conflist" "$TESTDIR/"
+	start_crio_no_setup
+	crictl info | jq -e '.status.conditions[] | select(.type == "NetworkReady") | .status == false'
+
+	jq '.pod_network = 1' "$TESTDATA"/sandbox_config.json > "$TESTDIR/sandbox_isolated.json"
+	pod_id=$(crictl runp "$TESTDIR/sandbox_isolated.json")
+	crictl stopp "$pod_id"
+	crictl rmp "$pod_id"
+}
+
+@test "pod network isolated sandbox rejects host ports" {
+	start_crio
+	jq '.pod_network = 1 | .port_mappings = [{"host_port": 8080, "container_port": 80}]' \
+		"$TESTDATA"/sandbox_config.json > "$TESTDIR/sandbox_isolated.json"
+
+	run crictl runp "$TESTDIR/sandbox_isolated.json"
+	[[ "$status" -ne 0 ]]
+	[[ "$output" == *"host port mappings are not supported with isolated pod networking"* ]]
+}
+
+@test "pod network isolated sandbox has only loopback" {
+	# These variables are read by setup_crio in helpers.bash.
+	# shellcheck disable=SC2034
+	CNI_DEFAULT_NETWORK="crio-${TESTDIR: -10}"
+	# shellcheck disable=SC2034
+	CNI_TYPE="cni_plugin_helper.bash"
+	# Handler defaults must not change the network mode restored after restart.
+	cat << EOF > "$CRIO_CONFIG_DIR/99-network-annotations.conf"
+[crio.runtime.runtimes.network-test]
+inherit_default_runtime = true
+default_annotations = { "io.kubernetes.cri-o.PodNetwork" = "POD_NETWORK_DEFAULT" }
+EOF
+	start_crio
+
+	pod_config="$TESTDIR/sandbox_isolated.json"
+	jq '.pod_network = 1 | .dns_config = {"servers": ["127.0.0.1"]}' \
+		"$TESTDATA"/sandbox_config.json > "$pod_config"
+
+	pod_id=$(crictl runp --runtime network-test "$pod_config")
+	crictl inspectp "$pod_id" | jq -e '.info.runtimeSpec.annotations["io.kubernetes.cri-o.PodNetwork"] == "POD_NETWORK_ISOLATED"'
+	ctr_id=$(crictl create "$pod_id" "$TESTDATA"/container_sleep.json "$pod_config")
+	crictl start "$ctr_id"
+
+	crictl inspectp "$pod_id" | jq -e '.status.network.ip == "" and .status.network.additionalIps == []'
+	crictl exec --sync "$ctr_id" ip -j link | jq -e 'length == 1 and .[0].ifname == "lo" and (.[0].flags | index("UP") != null)'
+	[[ $(crictl exec --sync "$ctr_id" cat /etc/resolv.conf) == "nameserver 127.0.0.1" ]]
+	[[ ! -e "$TESTDIR/cni-commands.log" ]]
+
+	restart_crio
+
+	crictl inspectp "$pod_id" | jq -e '.status.network.ip == "" and .status.network.additionalIps == []'
+	crictl exec --sync "$ctr_id" ip -j link | jq -e 'length == 1 and .[0].ifname == "lo" and (.[0].flags | index("UP") != null)'
+	crictl stopp "$pod_id"
+	crictl rmp "$pod_id"
+	[[ ! -e "$TESTDIR/cni-commands.log" ]]
+
+	# Verify the same plugin sees both calls for an ordinary sandbox.
+	pod_id=$(crictl runp "$TESTDATA"/sandbox_config.json)
+	crictl stopp "$pod_id"
+	crictl rmp "$pod_id"
+	grep -Fx "ADD $pod_id" "$TESTDIR/cni-commands.log"
+	grep -Fx "DEL $pod_id" "$TESTDIR/cni-commands.log"
+}
+
 @test "pod remove with timeout from context" {
 	start_crio
 	pod_id=$(crictl runp "$TESTDATA"/sandbox_config.json)
