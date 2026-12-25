@@ -2,9 +2,13 @@
 .PHONY: all
 all:  vet test
 
+# The test plan's procs scale to fit this machine's GOMAXPROCS, which an inherited GOMAXPROCS lowers. Or set the plan's total: `make test TEST_PROCS=8`.
+TEST_SCALE = $(if $(TEST_PROCS),max-procs:$(TEST_PROCS),fit)
+
+# A built ginkgo, not `go run`, so signals reach ginkgo itself.
 .PHONY: test
 test:
-	go run github.com/onsi/ginkgo/v2/ginkgo -r -p -randomize-all -keep-going
+	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && go build -o "$$tmp/ginkgo" ./ginkgo && "$$tmp/ginkgo" -plan=test -plan-proc-scale=$(TEST_SCALE)
 
 .PHONY: vet
 vet:
