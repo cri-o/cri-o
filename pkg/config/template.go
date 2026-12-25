@@ -1050,6 +1050,8 @@ const templateStringCrioRuntimeDefaultUlimits = `# A list of ulimits to be set i
 # "<ulimit name>=<soft limit>:<hard limit>", for example:
 # "nofile=1024:2048"
 # If nothing is set here, settings will be inherited from the CRI-O daemon
+# On Linux, container ulimits override individual defaults by name.
+# Each container limit requires both soft and hard values. Use -1 for unlimited. CRI-O rejects values below -1.
 {{ $.Comment }}default_ulimits = [
 {{ range $ulimit := .DefaultUlimits }}{{ $.Comment }}{{ printf "\t%q,\n" $ulimit }}{{ end }}{{ $.Comment }}]
 

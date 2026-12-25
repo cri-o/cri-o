@@ -157,7 +157,7 @@ func setupSystemdMounts(g *generate.Generator) {
 }
 
 // Returns the spec Generator for the container, with some values set.
-func (s *Server) getSpecGen(ctr ctrfactory.Container, containerConfig *types.ContainerConfig) *generate.Generator {
+func (s *Server) getSpecGen(ctr ctrfactory.Container, containerConfig *types.ContainerConfig) (*generate.Generator, error) {
 	specgen := ctr.Spec()
 	specgen.HostSpecific = true
 	specgen.ClearProcessRlimits()
@@ -190,7 +190,7 @@ func (s *Server) getSpecGen(ctr ctrfactory.Container, containerConfig *types.Con
 		}
 	}
 
-	return specgen
+	return specgen, nil
 }
 
 func (s *Server) specSetApparmorProfile(ctx context.Context, specgen *generate.Generator, ctr ctrfactory.Container, securityContext *types.LinuxContainerSecurityContext) error {
