@@ -36,8 +36,18 @@ func BuildRunCommand() command.Command {
 		DocLink:       "running-specs",
 		Command: func(args []string, additionalArgs []string) {
 			formatter.ApplyNoColor(reporterConfig.NoColor)
+			internal.AnnounceInterrupts(interruptHandler)
+			internal.EndBySignalOnceInterrupted(interruptHandler)
+			// a plan runs in a loop of its own; the loop below is only ever a run without one
+			if plan := selectPlan(flags, args, &suiteConfig, &reporterConfig, &cliConfig, &goFlagsConfig); plan != nil {
+				runPlan(plan, flags, interruptHandler, additionalArgs)
+				return
+			}
 			var errors []error
 			cliConfig, goFlagsConfig, errors = types.VetAndInitializeCLIAndGoConfig(cliConfig, goFlagsConfig)
+			if err := internal.ResolveFocusFailures(&suiteConfig); err != nil {
+				errors = append(errors, err)
+			}
 			command.AbortIfErrors("Ginkgo detected configuration issues:", errors)
 
 			if types.ReconcileFdOutputConfiguration(reporterConfig, &suiteConfig, &cliConfig) {
@@ -70,9 +80,12 @@ type SpecRunner struct {
 }
 
 func (r *SpecRunner) RunSpecs(args []string, additionalArgs []string) {
-	suites := internal.FindSuites(args, r.cliConfig, true)
+	defer internal.CleanupReportScratchDir()
+	internal.VerifyPackagePathsExist(args)
+	suites := internal.FindSuites(args, r.cliConfig, internal.NewBuildConstraintFilter(r.goFlagsConfig.Tags), true)
 	skippedSuites := suites.WithState(internal.TestSuiteStateSkippedByFilter)
 	suites = suites.WithoutState(internal.TestSuiteStateSkippedByFilter)
+	internal.AssignReportPrefixes(suites)
 
 	internal.VerifyCLIAndFrameworkVersion(suites)
 
@@ -112,7 +125,8 @@ OUTER_LOOP:
 		}
 
 		opc := internal.NewOrderedParallelCompiler(r.cliConfig.ComputedNumCompilers())
-		opc.StartCompiling(suites, r.goFlagsConfig, false)
+		opc.StopOnClose(interrupted(r.interruptHandler))
+		opc.StartCompiling(suites, r.goFlagsConfig, false, os.Stdout)
 
 	SUITE_LOOP:
 		for {
@@ -123,7 +137,11 @@ OUTER_LOOP:
 			suites[suiteIdx] = suite
 
 			if r.interruptHandler.Status().Interrupted() {
-				opc.StopAndDrain()
+				// a compile the interrupt killed fails the run, even when every suite that ran passed
+				for idx, failed := range opc.StopAndDrain() {
+					suites[idx] = failed
+				}
+				internal.MarkUnrunSuitesInterrupted(suites[suiteIdx:])
 				break OUTER_LOOP
 			}
 
@@ -156,6 +174,13 @@ OUTER_LOOP:
 			}
 
 			suites[suiteIdx] = internal.RunCompiledSuite(suites[suiteIdx], r.suiteConfig, r.reporterConfig, r.cliConfig, r.goFlagsConfig, additionalArgs)
+			if suites[suiteIdx].State.Is(internal.TestSuiteStateFailureStates...) && !r.cliConfig.KeepGoing {
+				opc.StopAndDrain()
+			}
+		}
+
+		if r.interruptHandler.Status().Interrupted() {
+			break OUTER_LOOP
 		}
 
 		if suites.CountWithState(internal.TestSuiteStateFailureStates...) > 0 {
@@ -177,10 +202,18 @@ OUTER_LOOP:
 
 	internal.Cleanup(r.goFlagsConfig, suites...)
 
+	if r.interruptHandler.Status().Interrupted() {
+		internal.FinalizeInterruptedRun(suites, r.cliConfig, r.suiteConfig, r.reporterConfig, r.goFlagsConfig)
+		internal.AbortInterruptedRun(suites, r.interruptHandler, time.Since(t), r.reporterConfig.NoColor, true)
+	}
+
 	messages, err := internal.FinalizeProfilesAndReportsForSuites(suites, r.cliConfig, r.suiteConfig, r.reporterConfig, r.goFlagsConfig)
 	command.AbortIfError("could not finalize profiles:", err)
 	for _, message := range messages {
 		fmt.Println(message)
+	}
+	if r.interruptHandler.Status().Interrupted() {
+		internal.AbortInterruptedRun(suites, r.interruptHandler, time.Since(t), r.reporterConfig.NoColor, true)
 	}
 
 	fmt.Printf("\nGinkgo ran %d %s in %s\n", len(suites), internal.PluralizedWord("suite", "suites", len(suites)), time.Since(t))
@@ -203,6 +236,17 @@ OUTER_LOOP:
 		fmt.Printf("Test Suite Failed\n")
 		command.Abort(command.AbortDetails{ExitCode: 1})
 	}
+}
+
+// interrupted closes at handler's first interrupt, and is closed already if that has happened
+func interrupted(handler *interrupt_handler.InterruptHandler) <-chan any {
+	status := handler.Status()
+	if !status.Interrupted() {
+		return status.Channel
+	}
+	closed := make(chan any)
+	close(closed)
+	return closed
 }
 
 func orcMessage(iteration int) string {
