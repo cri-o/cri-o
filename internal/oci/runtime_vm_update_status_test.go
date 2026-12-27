@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -29,6 +30,8 @@ type fakeTaskService struct {
 
 	killErr        error
 	killCtx        context.Context
+	killSig        syscall.Signal
+	killCalls      atomic.Int32
 	deleteErr      error
 	deleteBlock    bool
 	shutdownErr    error
@@ -42,6 +45,9 @@ type fakeTaskService struct {
 	startErr       error
 	waitResp       *task.WaitResponse
 	waitErr        error
+	waitCalls      atomic.Int32
+	waitBlock      bool
+	waitDone       chan struct{}
 }
 
 func (f *fakeTaskService) Start(
@@ -51,13 +57,27 @@ func (f *fakeTaskService) Start(
 }
 
 func (f *fakeTaskService) Wait(
-	_ context.Context, _ *task.WaitRequest,
+	ctx context.Context, _ *task.WaitRequest,
 ) (*task.WaitResponse, error) {
+	f.waitCalls.Add(1)
+
+	if f.waitDone != nil {
+		defer close(f.waitDone)
+	}
+
+	if f.waitBlock {
+		<-ctx.Done()
+
+		return nil, ctx.Err()
+	}
+
 	return f.waitResp, f.waitErr
 }
 
-func (f *fakeTaskService) Kill(ctx context.Context, _ *task.KillRequest) (*emptypb.Empty, error) {
+func (f *fakeTaskService) Kill(ctx context.Context, req *task.KillRequest) (*emptypb.Empty, error) {
+	f.killCalls.Add(1)
 	f.killCtx = ctx
+	f.killSig = syscall.Signal(req.GetSignal())
 
 	return nil, f.killErr
 }
@@ -638,5 +658,115 @@ var _ = t.Describe("RuntimeVM StartContainer exit", func() {
 		Expect(c.State().ExitCode).ToNot(BeNil())
 		Expect(*c.State().ExitCode).To(Equal(int32(42)))
 		Expect(c.State().Finished.Equal(exitedAt)).To(BeTrue())
+	})
+})
+
+var _ = t.Describe("RuntimeVM StopContainer never-started task", func() {
+	It("should stop and delete a created task without waiting when the shim reports CREATED", func() {
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateCreated,
+		})
+		svc := &fakeTaskService{
+			stateResp: &task.StateResponse{Status: tasktypes.Status_CREATED},
+			waitBlock: true,
+		}
+		r := runtimeWithTaskService(&crioconfig.RuntimeHandler{}, c.ID(), svc)
+
+		Expect(r.StopContainer(context.Background(), c, 30)).To(Succeed())
+		Expect(svc.waitCalls.Load()).To(BeZero())
+		Expect(svc.killCalls.Load()).To(Equal(int32(1)))
+		Expect(svc.killSig).To(Equal(syscall.SIGKILL))
+		Expect(svc.killCtx).ToNot(BeNil())
+
+		_, hasDeadline := svc.killCtx.Deadline()
+		Expect(hasDeadline).To(BeTrue())
+		Expect(string(c.State().Status)).To(Equal(oci.ContainerStateStopped))
+		Expect(c.State().Finished.IsZero()).To(BeFalse())
+		Expect(c.State().ExitCode).ToNot(BeNil())
+		Expect(*c.State().ExitCode).To(Equal(128 + int32(syscall.SIGKILL)))
+
+		// Liveness must report false once CRI-O marks the never-started container
+		// stopped, even while the shim still reports CREATED before Delete.
+		alive, err := r.IsContainerAlive(context.Background(), c)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(alive).To(BeFalse())
+
+		// A post-stop status refresh before Delete must not revert a stopped
+		// never-started container back to CREATED when the shim keeps CREATED.
+		Expect(r.UpdateContainerStatus(context.Background(), c)).To(Succeed())
+		Expect(string(c.State().Status)).To(Equal(oci.ContainerStateStopped))
+
+		Expect(r.DeleteContainer(context.Background(), c)).To(Succeed())
+	})
+
+	It("should wait normally when a created container is already running on the shim", func() {
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateCreated,
+		})
+		svc := &fakeTaskService{
+			stateResp: &task.StateResponse{Status: tasktypes.Status_RUNNING},
+			waitResp:  &task.WaitResponse{ExitStatus: 0},
+		}
+		r := runtimeWithTaskService(&crioconfig.RuntimeHandler{}, c.ID(), svc)
+
+		Expect(r.StopContainer(context.Background(), c, 30)).To(Succeed())
+		Expect(svc.waitCalls.Load()).To(Equal(int32(1)))
+		Expect(svc.killCalls.Load()).To(Equal(int32(1)))
+		Expect(svc.killSig).To(Equal(c.StopSignal()))
+		Expect(string(c.State().Status)).To(Equal(oci.ContainerStateStopped))
+	})
+
+	It("should mark container stopped when created task is missing on the shim", func() {
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateCreated,
+		})
+		svc := &fakeTaskService{
+			stateErr: status.Error(codes.NotFound, "task not found"),
+		}
+		r := runtimeWithTaskService(&crioconfig.RuntimeHandler{}, c.ID(), svc)
+
+		Expect(r.StopContainer(context.Background(), c, 0)).To(Succeed())
+		Expect(svc.waitCalls.Load()).To(BeZero())
+		Expect(string(c.State().Status)).To(Equal(oci.ContainerStateStopped))
+		Expect(c.State().Finished.IsZero()).To(BeFalse())
+		Expect(c.State().ExitCode).ToNot(BeNil())
+		Expect(*c.State().ExitCode).To(Equal(int32(255)))
+	})
+
+	It("should propagate kill errors for a never-started task", func() {
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateCreated,
+		})
+		svc := &fakeTaskService{
+			stateResp: &task.StateResponse{Status: tasktypes.Status_CREATED},
+			killErr:   context.DeadlineExceeded,
+		}
+		r := runtimeWithTaskService(&crioconfig.RuntimeHandler{}, c.ID(), svc)
+
+		err := r.StopContainer(context.Background(), c, 0)
+		Expect(err).To(HaveOccurred())
+		Expect(errors.Is(err, context.DeadlineExceeded)).To(BeTrue())
+		Expect(string(c.State().Status)).To(Equal(oci.ContainerStateCreated))
+	})
+
+	It("should stop waiting when the caller context expires", func() {
+		c := newTestContainerWithState(&oci.ContainerState{
+			Status: oci.ContainerStateCreated,
+		})
+		svc := &fakeTaskService{
+			stateResp: &task.StateResponse{Status: tasktypes.Status_RUNNING},
+			waitBlock: true,
+			waitDone:  make(chan struct{}),
+		}
+		r := runtimeWithTaskService(&crioconfig.RuntimeHandler{}, c.ID(), svc)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+
+		err := r.StopContainer(ctx, c, 30)
+		Expect(err).To(HaveOccurred())
+		Expect(errors.Is(err, context.DeadlineExceeded)).To(BeTrue())
+		Expect(svc.killCalls.Load()).To(Equal(int32(1)))
+		Eventually(svc.waitDone, time.Second).Should(BeClosed())
 	})
 })

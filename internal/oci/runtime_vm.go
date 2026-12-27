@@ -918,21 +918,34 @@ func (r *runtimeVM) StopContainer(ctx context.Context, c *Container, timeout int
 	c.opLock.Lock()
 	defer c.opLock.Unlock()
 
+	if c.state.Status == ContainerStateCreated {
+		stopped, err := r.stopCreatedContainer(ctx, c)
+		if err != nil {
+			return err
+		}
+
+		if stopped {
+			return nil
+		}
+	}
+
 	// Cancel the context before returning to ensure goroutines are stopped.
+	reqCtx := ctx
+
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
 
-	stopCh := make(chan error)
+	stopCh := make(chan error, 1)
 
 	go func() {
+		defer close(stopCh)
+
 		// A closed connection is expected when stopping the container, with the
 		// agent and the VM going off. In such case, let's just ignore the error.
-		if _, err := r.wait(c.ID(), ""); err != nil &&
+		if _, err := r.waitContext(ctx, c.ID(), ""); err != nil &&
 			!errors.Is(err, errdefs.ErrNotFound) && !errors.Is(err, errShimClosed) {
 			stopCh <- errdefs.FromGRPC(err)
 		}
-
-		close(stopCh)
 	}()
 
 	var sig syscall.Signal
@@ -946,12 +959,16 @@ func (r *runtimeVM) StopContainer(ctx context.Context, c *Container, timeout int
 
 		timeoutDuration := timeoutFromSeconds(timeout)
 
-		err := r.waitCtrTerminate(sig, stopCh, timeoutDuration)
+		err := r.waitCtrTerminate(reqCtx, sig, stopCh, timeoutDuration)
 		if err == nil {
 			c.state.Finished = time.Now()
 			c.state.Status = ContainerStateStopped
 
 			return nil
+		}
+
+		if errors.Is(err, reqCtx.Err()) && reqCtx.Err() != nil {
+			return err
 		}
 
 		log.Warnf(ctx, "%v", err)
@@ -963,7 +980,7 @@ func (r *runtimeVM) StopContainer(ctx context.Context, c *Container, timeout int
 		return err
 	}
 
-	if err := r.waitCtrTerminate(sig, stopCh, killContainerTimeout); err != nil {
+	if err := r.waitCtrTerminate(reqCtx, sig, stopCh, killContainerTimeout); err != nil {
 		log.Errorf(ctx, "%v", err)
 
 		return err
@@ -973,6 +990,61 @@ func (r *runtimeVM) StopContainer(ctx context.Context, c *Container, timeout int
 	c.state.Status = ContainerStateStopped
 
 	return nil
+}
+
+// stopCreatedContainer handles stopping a container that CRI-O still considers
+// in the created state. It refreshes the state from the shim to confirm the
+// task never reached Start: shims such as Kata's Go runtime launch their
+// exit-status waiter only during Start, so waiting on a created task would hang
+// until the kill timeout expires. Caller must hold c.opLock.
+func (r *runtimeVM) stopCreatedContainer(ctx context.Context, c *Container) (bool, error) {
+	if err := r.updateContainerStatus(ctx, c); err != nil {
+		if errdefs.IsNotFound(err) {
+			c.state.Finished = time.Now()
+
+			if c.state.ExitCode == nil {
+				exitCode := int32(255)
+				c.state.ExitCode = &exitCode
+			}
+
+			c.state.Status = ContainerStateStopped
+
+			return true, nil
+		}
+
+		return false, err
+	}
+
+	switch c.state.Status {
+	case ContainerStateStopped:
+		return true, nil
+	case ContainerStateCreated:
+		killCtx, killCancel := shimRPCContext(ctx)
+		killErr := r.kill(killCtx, c.ID(), "", syscall.SIGKILL)
+
+		killCancel()
+
+		if killErr != nil && !errdefs.IsNotFound(killErr) {
+			return false, killErr
+		}
+
+		c.state.Finished = time.Now()
+
+		if c.state.ExitCode == nil {
+			exitCode := int32(255)
+			if killErr == nil {
+				exitCode = 128 + int32(syscall.SIGKILL)
+			}
+
+			c.state.ExitCode = &exitCode
+		}
+
+		c.state.Status = ContainerStateStopped
+
+		return true, nil
+	default:
+		return false, nil
+	}
 }
 
 // shouldBeStopped checks whether the container's state permits
@@ -1000,6 +1072,7 @@ func (r *runtimeVM) shouldBeStopped(ctx context.Context, c *Container) error {
 }
 
 func (r *runtimeVM) waitCtrTerminate(
+	ctx context.Context,
 	sig syscall.Signal,
 	stopCh chan error,
 	timeout time.Duration,
@@ -1007,6 +1080,8 @@ func (r *runtimeVM) waitCtrTerminate(
 	select {
 	case err := <-stopCh:
 		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	case <-time.After(timeout):
 		return fmt.Errorf("StopContainer with signal %v timed out after (%v)", sig, timeout)
 	}
@@ -1580,7 +1655,13 @@ func (r *runtimeVM) updateContainerStatus(ctx context.Context, c *Container) err
 	status := c.state.Status
 
 	if state, ok := containerStateFromTaskStatus(response.GetStatus()); ok {
-		status = state
+		// Stopping a never-started task does not launch a wait worker on
+		// shims such as Kata's Go runtime, so the shim can still report
+		// CREATED until Delete runs. Do not regress from STOPPED back to
+		// CREATED.
+		if c.state.Status != ContainerStateStopped || state != ContainerStateCreated {
+			status = state
+		}
 	}
 
 	c.state.Status = status
@@ -1875,7 +1956,14 @@ func (r *runtimeVM) start(ctrID, execID string) error {
 }
 
 func (r *runtimeVM) wait(ctrID, execID string) (*task.WaitResponse, error) {
-	resp, err := r.task.Wait(r.ctx, &task.WaitRequest{
+	return r.waitContext(r.ctx, ctrID, execID)
+}
+
+func (r *runtimeVM) waitContext(
+	ctx context.Context,
+	ctrID, execID string,
+) (*task.WaitResponse, error) {
+	resp, err := r.task.Wait(ctx, &task.WaitRequest{
 		ID:     ctrID,
 		ExecID: execID,
 	})
@@ -2003,15 +2091,16 @@ func EncodeKataVirtualVolumeToBase64(
 // Kill with an empty exec ID, freezing the cgroup and thawing it again, which
 // would resume a paused container and stop the workload on every check.
 func (r *runtimeVM) IsContainerAlive(ctx context.Context, c *Container) (bool, error) {
-	// The shim connection is established when the container status is refreshed,
-	// which can be the first thing that happens after a CRI-O restart. Without it
-	// there is nothing to ask, but a container CRI-O already recorded as stopped
-	// is not alive.
-	if r.task == nil {
-		if c.State().Status == ContainerStateStopped {
-			return false, nil
-		}
+	// A container CRI-O already recorded as stopped is not alive even if the
+	// shim has not finished tearing down or has not been connected yet (for
+	// example after restoring or stopping a never-started task before Delete).
+	if c.State().Status == ContainerStateStopped {
+		return false, nil
+	}
 
+	// The shim connection is established when the container status is refreshed,
+	// which can be the first thing that happens after a CRI-O restart.
+	if r.task == nil {
 		return false, fmt.Errorf("shim for container %s is not connected", c.ID())
 	}
 
