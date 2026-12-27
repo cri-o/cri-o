@@ -1077,8 +1077,16 @@ func (r *runtimeOCI) StopLoopForContainer(
 		}
 	}
 
+	stopSignal := c.GetStopSignal()
+	// The process of a container that was never started may ignore the stop
+	// signal, and there is no workload which needs a graceful stop. Check
+	// Started as well, because the cached status can lag behind a start.
+	if c.state.Status == ContainerStateCreated && c.state.Started.IsZero() {
+		stopSignal = "KILL"
+	}
+
 	// Begin the actual kill.
-	if _, err := r.runtimeCmd("kill", c.ID(), c.GetStopSignal()); err != nil {
+	if _, err := r.runtimeCmd("kill", c.ID(), stopSignal); err != nil {
 		if err := c.Living(); err != nil {
 			// The initial container process either doesn't exist, or isn't ours.
 			// Set state accordingly.
