@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"time"
 
 	"github.com/creack/pty"
 	"github.com/sirupsen/logrus"
@@ -69,7 +70,6 @@ func ttyCmd(
 	if err != nil {
 		return err
 	}
-	defer c.DeleteExecPID(pid)
 
 	p := starter.Pty()
 	defer p.Close()
@@ -82,24 +82,41 @@ func ttyCmd(
 		}
 	})
 
-	var stdinErr, stdoutErr error
+	var stdinErr error
+
+	stdoutErr := make(chan error, 1)
 
 	if stdin != nil {
 		go func() { _, stdinErr = pools.Copy(p, stdin) }()
 	}
 
 	if stdout != nil {
-		go func() { _, stdoutErr = pools.Copy(stdout, p) }()
+		go func() {
+			_, err := pools.Copy(stdout, p)
+			stdoutErr <- err
+		}()
+	} else {
+		stdoutErr <- nil
 	}
 
 	err = execCmd.Wait()
+
+	// The process is gone, so its PID must not be signaled anymore while waiting for the output.
+	c.DeleteExecPID(pid)
 
 	if stdinErr != nil {
 		logrus.Warnf("Stdin copy error: %v", stdinErr)
 	}
 
-	if stdoutErr != nil {
-		logrus.Warnf("Stdout copy error: %v", stdoutErr)
+	// The last output of the command can still be in the pty or on its way to the client.
+	select {
+	case copyErr := <-stdoutErr:
+		// Reading from a pty fails with EIO after the command has closed it.
+		if copyErr != nil && !errors.Is(copyErr, unix.EIO) {
+			logrus.Warnf("Stdout copy error: %v", copyErr)
+		}
+	case <-time.After(execCmd.WaitDelay):
+		logrus.Warnf("Stdout was not copied completely within %s", execCmd.WaitDelay)
 	}
 
 	return err

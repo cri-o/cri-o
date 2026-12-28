@@ -1,18 +1,25 @@
 package oci_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"math/rand"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	rspec "github.com/opencontainers/runtime-spec/specs-go"
 	"go.uber.org/mock/gomock"
 	kwait "k8s.io/apimachinery/pkg/util/wait"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 	kclock "k8s.io/utils/clock"
+	utilexec "k8s.io/utils/exec"
 
 	"github.com/cri-o/cri-o/internal/oci"
 	"github.com/cri-o/cri-o/internal/storage"
@@ -274,6 +281,88 @@ var _ = t.Describe("Oci", func() {
 				Expect(found).To(Equal(test.expected))
 			})
 		}
+	})
+})
+
+// slowWriter needs some time for each write and drops the data if it got closed meanwhile.
+type slowWriter struct {
+	mu     sync.Mutex
+	buf    bytes.Buffer
+	closed bool
+}
+
+func (w *slowWriter) Write(p []byte) (int, error) {
+	time.Sleep(200 * time.Millisecond)
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.closed {
+		return 0, io.ErrClosedPipe
+	}
+
+	return w.buf.Write(p)
+}
+
+func (w *slowWriter) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	w.closed = true
+
+	return nil
+}
+
+func (w *slowWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	return w.buf.String()
+}
+
+var _ = t.Describe("ExecContainer with a TTY", func() {
+	execWithTTY := func(script string, stdout io.WriteCloser) error {
+		runtimePath := filepath.Join(t.MustTempDir("runtime"), "runtime")
+		Expect(os.WriteFile(
+			runtimePath, []byte("#!/bin/sh\n"+script+"\n"), 0o755,
+		)).To(Succeed())
+
+		sut := getTestContainer()
+		state := &oci.ContainerState{}
+		state.Pid = os.Getpid()
+		Expect(state.SetInitPid(state.Pid)).To(Succeed())
+		sut.SetState(state)
+		sut.SetSpec(&rspec.Spec{Process: &rspec.Process{}})
+
+		cfg, err := libconfig.DefaultConfig()
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg.ContainerAttachSocketDir = t.MustTempDir("attach-socket")
+		r, err := oci.New(cfg)
+		Expect(err).NotTo(HaveOccurred())
+
+		runtime := oci.NewRuntimeOCI(r, &libconfig.RuntimeHandler{RuntimePath: runtimePath})
+
+		return runtime.ExecContainer(
+			context.Background(), sut, []string{"cmd"}, nil, stdout, nil, true, nil,
+		)
+	}
+
+	It("should return the complete output of a short command", func() {
+		stdout := &slowWriter{}
+
+		Expect(execWithTTY("echo hello", stdout)).To(Succeed())
+		Expect(stdout.String()).To(Equal("hello\r\n"))
+	})
+
+	It("should return the output and the exit code of a command that fails", func() {
+		stdout := &slowWriter{}
+		err := execWithTTY("echo hello; exit 3", stdout)
+
+		var exitErr utilexec.ExitError
+		Expect(errors.As(err, &exitErr)).To(BeTrue(), "unexpected error: %v", err)
+		Expect(exitErr.ExitStatus()).To(Equal(3))
+		Expect(stdout.String()).To(Equal("hello\r\n"))
 	})
 })
 
