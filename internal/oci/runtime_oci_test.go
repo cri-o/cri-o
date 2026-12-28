@@ -1,18 +1,26 @@
 package oci_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"math/rand"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"testing/iotest"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	rspec "github.com/opencontainers/runtime-spec/specs-go"
+	"github.com/sirupsen/logrus"
 	"go.uber.org/mock/gomock"
 	kwait "k8s.io/apimachinery/pkg/util/wait"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 	kclock "k8s.io/utils/clock"
+	utilexec "k8s.io/utils/exec"
 
 	"github.com/cri-o/cri-o/internal/oci"
 	"github.com/cri-o/cri-o/internal/storage"
@@ -274,6 +282,112 @@ var _ = t.Describe("Oci", func() {
 				Expect(found).To(Equal(test.expected))
 			})
 		}
+	})
+})
+
+// warningHook is a logrus hook that sends the logged warnings to a channel.
+type warningHook chan string
+
+func (h warningHook) Levels() []logrus.Level { return []logrus.Level{logrus.WarnLevel} }
+
+func (h warningHook) Fire(entry *logrus.Entry) error {
+	h <- entry.Message
+
+	return nil
+}
+
+var _ = t.Describe("ExecContainer", func() {
+	fakeRuntime := func(script string) string {
+		runtimePath := filepath.Join(t.MustTempDir("runtime"), "runtime")
+		Expect(os.WriteFile(
+			runtimePath, []byte("#!/bin/sh\n"+script+"\n"), 0o755,
+		)).To(Succeed())
+
+		return runtimePath
+	}
+
+	execContainer := func(runtimePath string, stdin io.Reader, stdout io.WriteCloser, tty bool) error {
+		sut := getTestContainer()
+		state := &oci.ContainerState{}
+		state.Pid = os.Getpid()
+		Expect(state.SetInitPid(state.Pid)).To(Succeed())
+		sut.SetState(state)
+		sut.SetSpec(&rspec.Spec{Process: &rspec.Process{
+			User: rspec.User{UID: uint32(os.Getuid()), GID: uint32(os.Getgid())},
+		}})
+
+		cfg, err := libconfig.DefaultConfig()
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg.ContainerAttachSocketDir = t.MustTempDir("attach-socket")
+		r, err := oci.New(cfg)
+		Expect(err).NotTo(HaveOccurred())
+
+		runtime := oci.NewRuntimeOCI(r, &libconfig.RuntimeHandler{RuntimePath: runtimePath})
+
+		return runtime.ExecContainer(
+			context.Background(), sut, []string{"cmd"}, stdin, stdout, nil, tty, nil,
+		)
+	}
+
+	execWithStdin := func(runtimePath string, stdin io.Reader) error {
+		return execContainer(runtimePath, stdin, nil, false)
+	}
+
+	It("should return the command result if it exits without reading all of stdin", func() {
+		// The input has to be larger than the pipe buffer.
+		input := make([]byte, 1024*1024)
+
+		// Close stdin first to have the copy fail before the command exits.
+		err := execWithStdin(fakeRuntime("exec <&-; sleep 0.5"), bytes.NewReader(input))
+		Expect(err).NotTo(HaveOccurred())
+
+		err = execWithStdin(fakeRuntime("exec <&-; sleep 0.5; exit 3"), bytes.NewReader(input))
+
+		var exitErr utilexec.ExitError
+		Expect(errors.As(err, &exitErr)).To(BeTrue(), "unexpected error: %v", err)
+		Expect(exitErr.ExitStatus()).To(Equal(3))
+	})
+
+	It("should return the command result if it fails and stdin cannot be read completely", func() {
+		stdin := iotest.ErrReader(errors.New("read failed"))
+
+		err := execWithStdin(fakeRuntime("cat >/dev/null; exit 3"), stdin)
+
+		var exitErr utilexec.ExitError
+		Expect(errors.As(err, &exitErr)).To(BeTrue(), "unexpected error: %v", err)
+		Expect(exitErr.ExitStatus()).To(Equal(3))
+	})
+
+	It("should not read stdin if the command cannot be started", func() {
+		stdin := bytes.NewReader([]byte("input"))
+
+		Expect(execWithStdin("/does/not/exist", stdin)).NotTo(Succeed())
+		Expect(stdin.Len()).To(Equal(5))
+	})
+
+	It("should fail if stdin cannot be read completely", func() {
+		errRead := errors.New("read failed")
+		stdin := io.MultiReader(bytes.NewReader([]byte("input")), iotest.ErrReader(errRead))
+
+		Expect(execWithStdin(fakeRuntime("cat >/dev/null"), stdin)).To(MatchError(errRead))
+	})
+
+	It("should log a copy error after a command with a TTY has exited", func() {
+		warnings := make(warningHook, 10)
+		oldHooks := logrus.StandardLogger().ReplaceHooks(logrus.LevelHooks{})
+		DeferCleanup(logrus.StandardLogger().ReplaceHooks, oldHooks)
+		logrus.AddHook(warnings)
+
+		stdin, stdinWriter := io.Pipe()
+		_, stdout := io.Pipe()
+
+		Expect(execContainer(fakeRuntime("exit 0"), stdin, stdout, true)).To(Succeed())
+		// The end of the command itself is not an error.
+		Consistently(warnings, "200ms").ShouldNot(Receive(ContainSubstring("copy error")))
+
+		Expect(stdinWriter.CloseWithError(errors.New("read failed"))).To(Succeed())
+		Eventually(warnings).Should(Receive(Equal("Stdin copy error: read failed")))
 	})
 })
 

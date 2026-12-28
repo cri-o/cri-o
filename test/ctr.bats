@@ -783,6 +783,26 @@ function assert_linked_logs_readonly() {
 	[[ "$output" == *"hello0 stderr"* ]]
 }
 
+@test "ctr exec should succeed if the command does not read all of its stdin" {
+	if [[ $RUNTIME_TYPE == vm ]]; then
+		skip "not applicable to vm runtime type"
+	fi
+
+	start_crio
+	ctr_id=$(crictl run "$TESTDATA"/container_sleep.json "$TESTDATA"/sandbox_config.json)
+
+	# The input has to be larger than the stdin pipe, so that CRI-O is still
+	# writing to it when the command exits.
+	head -c 8M /dev/zero > "$TESTDIR"/stdin
+
+	for _ in {1..5}; do
+		crictl exec -i "$ctr_id" true < "$TESTDIR"/stdin
+
+		run ! crictl exec -i "$ctr_id" sh -c "exit 3" < "$TESTDIR"/stdin
+		[[ "$output" == *"exit code 3"* ]]
+	done
+}
+
 @test "ctr stop idempotent" {
 	start_crio
 	pod_id=$(crictl runp "$TESTDATA"/sandbox_config.json)

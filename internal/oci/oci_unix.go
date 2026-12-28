@@ -82,25 +82,31 @@ func ttyCmd(
 		}
 	})
 
-	var stdinErr, stdoutErr error
-
+	// Do not wait for the copies, they can still be blocked on reading.
 	if stdin != nil {
-		go func() { _, stdinErr = pools.Copy(p, stdin) }()
+		go func() {
+			_, err := pools.Copy(p, stdin)
+			logPtyCopyError("Stdin", err)
+		}()
 	}
 
 	if stdout != nil {
-		go func() { _, stdoutErr = pools.Copy(stdout, p) }()
+		go func() {
+			_, err := pools.Copy(stdout, p)
+			logPtyCopyError("Stdout", err)
+		}()
 	}
 
-	err = execCmd.Wait()
+	return execCmd.Wait()
+}
 
-	if stdinErr != nil {
-		logrus.Warnf("Stdin copy error: %v", stdinErr)
+// logPtyCopyError logs an error of copying from or to a pty. It ignores the
+// errors that are expected at the end of an exec: reading from the pty fails
+// with EIO after the command has exited, and the pty is closed after that.
+func logPtyCopyError(stream string, err error) {
+	if err == nil || errors.Is(err, unix.EIO) || errors.Is(err, os.ErrClosed) {
+		return
 	}
 
-	if stdoutErr != nil {
-		logrus.Warnf("Stdout copy error: %v", stdoutErr)
-	}
-
-	return err
+	logrus.Warnf("%s copy error: %v", stream, err)
 }
