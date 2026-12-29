@@ -164,5 +164,31 @@ short name (which CRI-O may have resolved through any search registry or
 alias), the alphabetically first repo digest is used. The digest is best
 effort if several manifests of the same image were pulled from one repository.
 
+## Container SELinux labeling for `systemd` and init containers
+
+When SELinux is enabled, process labeling is active (excluding privileged
+containers, host PID/IPC namespaces, and host-network containers when
+`hostnetwork_disable_selinux` is enabled), and neither the pod nor the
+container specifies `securityContext.seLinuxOptions.type`, CRI-O currently
+inspects the container entrypoint and automatically applies the
+`container_init_t` SELinux type if the command contains `/sbin/init` or
+has a basename of `systemd`.
+
+> **Deprecation notice:** This entrypoint-based `container_init_t` heuristic is
+> deprecated in CRI-O v1.39 and will be removed in a future release. Relying on
+> automatic binary inspection lacks cluster policy visibility and can promote a
+> container from `container_t` to `container_init_t` without explicit
+> configuration.
+
+To prepare for removal, configure `container_init_t` explicitly in the pod or
+container security context (and update any cluster policies or SCCs
+accordingly):
+
+```yaml
+securityContext:
+  seLinuxOptions:
+    type: container_init_t
+```
+
 [0]: https://github.com/kubernetes/cri-api/blob/ca4df7a/pkg/apis/runtime/v1/api.proto
 [1]: https://github.com/cri-o/cri-o/blob/main/server/image_list.go#L31

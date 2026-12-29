@@ -139,6 +139,7 @@ function teardown() {
 
 	label=$(crictl inspect "$ctr_id" | jq -r '.info.runtimeSpec.process.selinuxLabel')
 	[[ "$label" == *":container_init_t:"* ]]
+	grep -q "Automatic SELinux container_init_t labeling based on container entrypoint is deprecated in v1.39" "$CRIO_LOG"
 }
 
 @test "systemd container keeps an explicit SELinux type" {
@@ -160,6 +161,7 @@ function teardown() {
 	label=$(crictl inspect "$ctr_id" | jq -r '.info.runtimeSpec.process.selinuxLabel')
 	[[ "$label" == *":container_t:"* ]]
 	[[ "$label" != *":container_init_t:"* ]]
+	run ! grep -q "Automatic SELinux container_init_t labeling based on container entrypoint is deprecated" "$CRIO_LOG"
 }
 
 @test "non-systemd container does not get container_init_t" {
@@ -175,4 +177,5 @@ function teardown() {
 
 	label=$(crictl inspect "$ctr_id" | jq -r '.info.runtimeSpec.process.selinuxLabel')
 	[[ "$label" != *":container_init_t:"* ]]
+	run ! grep -q "Automatic SELinux container_init_t labeling based on container entrypoint is deprecated" "$CRIO_LOG"
 }

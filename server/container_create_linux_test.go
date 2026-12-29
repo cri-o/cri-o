@@ -1,15 +1,20 @@
 package server
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/opencontainers/runtime-tools/generate"
+	selinux "github.com/opencontainers/selinux/go-selinux"
+	"github.com/sirupsen/logrus"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 
 	"github.com/cri-o/cri-o/internal/factory/container"
+	"github.com/cri-o/cri-o/internal/lib/sandbox"
 	"github.com/cri-o/cri-o/internal/storage"
 )
 
@@ -812,6 +817,192 @@ func TestResolveBindMountConflicts(t *testing.T) {
 
 					break
 				}
+			}
+		})
+	}
+}
+
+func TestConfigureSELinuxLabelsDeprecationWarning(t *testing.T) {
+	origOut := logrus.StandardLogger().Out
+	origLevel := logrus.GetLevel()
+
+	t.Cleanup(func() {
+		logrus.SetOutput(origOut)
+		logrus.SetLevel(origLevel)
+	})
+
+	logrus.SetLevel(logrus.WarnLevel)
+
+	tests := []struct {
+		name          string
+		command       []string
+		containerType string
+		sandboxType   string
+		privileged    bool
+		processLabel  string
+		wantWarn      bool
+		wantCleared   bool
+	}{
+		{
+			name:         "systemd init entrypoint without explicit type warns",
+			command:      []string{"/sbin/init"},
+			processLabel: "system_u:system_r:container_t:s0",
+			wantWarn:     true,
+		},
+		{
+			name:         "systemd binary basename without explicit type warns",
+			command:      []string{"/usr/lib/systemd/systemd"},
+			processLabel: "system_u:system_r:container_t:s0",
+			wantWarn:     true,
+		},
+		{
+			name:          "systemd entrypoint with explicit container type does not warn",
+			command:       []string{"/sbin/init"},
+			containerType: "container_init_t",
+			processLabel:  "system_u:system_r:container_t:s0",
+			wantWarn:      false,
+		},
+		{
+			name:         "systemd entrypoint with explicit sandbox type does not warn",
+			command:      []string{"/sbin/init"},
+			sandboxType:  "container_t",
+			processLabel: "system_u:system_r:container_t:s0",
+			wantWarn:     false,
+		},
+		{
+			name:         "non-systemd entrypoint does not warn",
+			command:      []string{"/bin/sh"},
+			processLabel: "system_u:system_r:container_t:s0",
+			wantWarn:     false,
+		},
+		{
+			name:         "privileged systemd entrypoint does not warn",
+			command:      []string{"/sbin/init"},
+			privileged:   true,
+			processLabel: "system_u:system_r:container_t:s0",
+			wantWarn:     false,
+			wantCleared:  true,
+		},
+		{
+			name:         "systemd entrypoint with empty process label does not warn",
+			command:      []string{"/sbin/init"},
+			processLabel: "",
+			wantWarn:     false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+
+			logrus.SetOutput(&logs)
+
+			ctr, err := container.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			cfg := &types.ContainerConfig{
+				Metadata: &types.ContainerMetadata{Name: "testctr"},
+				Command:  tt.command,
+				Linux: &types.LinuxContainerConfig{
+					SecurityContext: &types.LinuxContainerSecurityContext{
+						Privileged:     tt.privileged,
+						SelinuxOptions: &types.SELinuxOption{Type: tt.containerType},
+					},
+				},
+			}
+			sboxCfg := &types.PodSandboxConfig{
+				Metadata: &types.PodSandboxMetadata{Name: "testpod"},
+				Linux: &types.LinuxPodSandboxConfig{
+					SecurityContext: &types.LinuxSandboxSecurityContext{
+						Privileged:     tt.privileged,
+						SelinuxOptions: &types.SELinuxOption{Type: tt.sandboxType},
+					},
+				},
+			}
+
+			if err := ctr.SetConfig(cfg, sboxCfg); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := ctr.SetPrivileged(); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := ctr.SpecSetProcessArgs(nil); err != nil {
+				t.Fatal(err)
+			}
+
+			sbBuilder := sandbox.NewBuilder()
+			sbBuilder.SetID("testpod-id")
+			sbBuilder.SetName("testpod")
+			sbBuilder.SetLogDir("test")
+			sbBuilder.SetShmPath("test")
+			sbBuilder.SetNamespace("")
+			sbBuilder.SetKubeName("")
+			sbBuilder.SetMountLabel("")
+			sbBuilder.SetProcessLabel("")
+			sbBuilder.SetCgroupParent("")
+			sbBuilder.SetPrivileged(false)
+			sbBuilder.SetRuntimeHandler("")
+			sbBuilder.SetResolvPath("")
+			sbBuilder.SetHostname("")
+			sbBuilder.SetPortMappings(nil)
+			sbBuilder.SetHostNetwork(false)
+			sbBuilder.SetUsernsMode("")
+			sbBuilder.SetPodLinuxOverhead(nil)
+			sbBuilder.SetPodLinuxResources(nil)
+			sbBuilder.SetCreatedAt(time.Now())
+
+			if err := sbBuilder.SetCRISandbox(
+				"testpod-id",
+				map[string]string{},
+				map[string]string{},
+				sboxCfg.GetMetadata(),
+			); err != nil {
+				t.Fatal(err)
+			}
+
+			sb, err := sbBuilder.GetSandbox()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			sut := &Server{}
+			ctrInfo := &storage.ContainerInfo{ProcessLabel: tt.processLabel}
+
+			//nolint:dogsled // test only needs the process label and error return
+			_, gotProcessLabel, _, _, err := sut.configureSELinuxLabels(
+				t.Context(),
+				ctr,
+				sb,
+				ctrInfo,
+			)
+			if err != nil {
+				t.Fatalf("configureSELinuxLabels() error: %v", err)
+			}
+
+			wantLabel := tt.processLabel
+			if tt.wantCleared {
+				wantLabel = ""
+			} else if tt.wantWarn {
+				wantLabel, err = selinux.SetProcessKind(tt.processLabel, selinux.ProcessKindInit)
+				if err != nil {
+					t.Fatalf("selinux.SetProcessKind() error: %v", err)
+				}
+			}
+
+			if gotProcessLabel != wantLabel {
+				t.Errorf("processLabel = %q, want %q", gotProcessLabel, wantLabel)
+			}
+
+			gotWarn := strings.Contains(logs.String(), "deprecated in v1.39")
+			if gotWarn != tt.wantWarn {
+				t.Errorf(
+					"deprecation warning logged = %v, want %v (logs: %q)",
+					gotWarn, tt.wantWarn, logs.String(),
+				)
 			}
 		})
 	}

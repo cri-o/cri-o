@@ -807,6 +807,7 @@ func (s *Server) createSandboxContainer(
 	}
 
 	mountLabel, processLabel, maybeRelabel, skipRelabel, err := s.configureSELinuxLabels(
+		ctx,
 		ctr,
 		sb,
 		containerInfo,
@@ -1539,6 +1540,7 @@ func (s *Server) setupBaseContainerMounts(
 // security context and namespace configuration. It returns the mount and process labels, along with
 // flags indicating network mode and whether volume relabeling should be skipped or made optional.
 func (s *Server) configureSELinuxLabels(
+	ctx context.Context,
 	ctr container.Container,
 	sb *sandbox.Sandbox,
 	containerInfo *storage.ContainerInfo,
@@ -1573,7 +1575,14 @@ func (s *Server) configureSELinuxLabels(
 	// must not be treated as a user override. Checking the CRI SELinux type
 	// preserves user-specified labels while still applying container_init_t
 	// for the default systemd case.
-	if ctr.WillRunSystemd() && userSpecifiedSELinuxType(ctr) == "" {
+	if processLabel != "" && ctr.WillRunSystemd() && userSpecifiedSELinuxType(ctr) == "" {
+		log.Warnf(
+			ctx,
+			"Automatic SELinux container_init_t labeling based on container entrypoint is "+
+				"deprecated in v1.39 and will be removed in a future release; set "+
+				"securityContext.seLinuxOptions.type: container_init_t explicitly",
+		)
+
 		processLabel, err = selinux.SetProcessKind(processLabel, selinux.ProcessKindInit)
 		if err != nil {
 			return "", "", false, false, fmt.Errorf("failed to get init label: %w", err)
