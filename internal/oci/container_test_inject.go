@@ -83,7 +83,7 @@ func (r RuntimeVM) HasTask() bool {
 	return r.task != nil
 }
 
-func NewRuntimeVMWithTask(t task.TaskService) RuntimeVM {
+func NewRuntimeVMWithTask(t task.TTRPCTaskService) RuntimeVM {
 	r := newTestRuntimeVM(nil)
 	r.task = t
 
@@ -110,7 +110,7 @@ func (r RuntimeVM) CleanupAfterDeadShim(ctx context.Context, c *Container) error
 }
 
 // SetTask sets the task service of the runtime.
-func (r RuntimeVM) SetTask(t task.TaskService) {
+func (r RuntimeVM) SetTask(t task.TTRPCTaskService) {
 	r.task = t
 }
 
