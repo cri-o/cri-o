@@ -1205,3 +1205,38 @@ func addTestExecPID(c *oci.Container, pid int, shouldKill bool) error {
 
 	return err
 }
+
+var _ = t.Describe("ContainerState", func() {
+	It("DeepCopy shares no mutable state with the original", func() {
+		exitCode := int32(0)
+		state := &oci.ContainerState{
+			ExitCode:                &exitCode,
+			ContainerMonitorProcess: &oci.ContainerMonitorProcess{Pid: 1},
+		}
+		state.Annotations = map[string]string{"original": "value"}
+
+		copied := state.DeepCopy()
+		copied.Annotations["mutated"] = "value"
+		*copied.ExitCode = 1
+		copied.ContainerMonitorProcess.Pid = 2
+
+		Expect(state.Annotations).To(Equal(map[string]string{"original": "value"}))
+		Expect(*state.ExitCode).To(BeEquivalentTo(0))
+		Expect(state.ContainerMonitorProcess.Pid).To(Equal(1))
+	})
+
+	It("State returns a snapshot independent of the live state", func() {
+		ctr := getTestContainer()
+		state := &oci.ContainerState{}
+		state.Annotations = map[string]string{"original": "value"}
+		ctr.SetState(state)
+
+		snapshot := ctr.State()
+		snapshot.Annotations["mutated"] = "value"
+
+		ctr.SetStartFailed(errors.New("start failed"))
+
+		Expect(ctr.StateNoLock().Annotations).NotTo(HaveKey("mutated"))
+		Expect(snapshot.Error).To(BeEmpty())
+	})
+})
