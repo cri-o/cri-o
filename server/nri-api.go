@@ -796,8 +796,18 @@ func (c *criContainer) GetStatus() *nri.ContainerStatus {
 	case oci.ContainerStateStopped:
 		status.State = api.ContainerState_CONTAINER_STOPPED
 		status.CreatedAt = c.ctr.CreatedAt().UnixNano()
-		status.StartedAt = cState.Started.UnixNano()
-		status.FinishedAt = cState.Finished.UnixNano()
+		// Fall back to the creation time for a container that was never
+		// started, mirroring the CRI status path, so that the zero time is
+		// never reported wrapped into the year 1754.
+		started := cState.Started
+		if started.IsZero() {
+			started = cState.Created
+		}
+
+		status.StartedAt = started.UnixNano()
+		if !cState.Finished.IsZero() {
+			status.FinishedAt = cState.Finished.UnixNano()
+		}
 
 		if cState.ExitCode != nil {
 			status.ExitCode = *cState.ExitCode

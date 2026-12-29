@@ -121,11 +121,20 @@ func (s *Server) ContainerStatus(
 		resp.Status.StartedAt = started
 	case oci.ContainerStateStopped:
 		rStatus = types.ContainerState_CONTAINER_EXITED
-		started := cState.Started.UnixNano()
-		resp.Status.StartedAt = started
-		finished := cState.Finished.UnixNano()
+		// A container that was created but never started, for example when
+		// its start was cancelled by a pod deletion, has no start time. Fall
+		// back to the creation time, as SetStartFailed does, so that the
+		// zero time is never reported wrapped into the year 1754.
+		started := cState.Started
+		if started.IsZero() {
+			started = cState.Created
+		}
 
-		resp.Status.FinishedAt = finished
+		resp.Status.StartedAt = started.UnixNano()
+		if !cState.Finished.IsZero() {
+			resp.Status.FinishedAt = cState.Finished.UnixNano()
+		}
+
 		if cState.ExitCode == nil {
 			resp.Status.ExitCode = -1
 		} else {

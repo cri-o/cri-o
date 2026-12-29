@@ -143,6 +143,9 @@ kata_skip_ctr_tests:
   - 'test "ctr that mounts container storage as recursively read-only"'
   - 'test "ctr that fails to mount container storage as recursively read-only without readonly option"'
   - 'test "ctr that fails to mount container storage as recursively read-only without private propagation"'
+  # Stopping a never-started container hangs the kata shim's wait/kill path
+  # (pre-existing VM stop gap, unrelated to the status fix the test covers).
+  - 'test "ctr stopped without being started reports sane times"'
 kata_skip_devices_tests:
   - 'test "additional devices permissions"'
   - 'test "annotation devices support"'
