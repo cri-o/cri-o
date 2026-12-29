@@ -1099,21 +1099,33 @@ func (c *ContainerServer) RemoveSandbox(ctx context.Context, id string) error {
 	_, span := log.StartSpan(ctx)
 	defer span.End()
 
+	// Look up and delete the sandbox with stateLock held, so that concurrent
+	// removals release its SELinux process level only once.
+	c.stateLock.Lock()
+
 	sb := c.state.sandboxes.Get(id)
 	if sb == nil {
+		c.stateLock.Unlock()
+
 		return nil
 	}
 
-	c.stateLock.Lock()
-	defer c.stateLock.Unlock()
-
 	if err := c.removeSandboxPlatform(sb); err != nil {
+		c.stateLock.Unlock()
+
 		return err
 	}
 
+	c.state.sandboxes.Delete(id)
+	c.stateLock.Unlock()
+
+	// Release stateLock before waiting for the stats server, which can be
+	// busy collecting stats, so that AddSandbox does not have to wait as
+	// well. The stats server does not store entries for a sandbox which is no
+	// longer in the state, so a collection running meanwhile cannot add them
+	// back after their removal.
 	c.RemoveStatsForSandbox(sb)
 	c.RemoveMetricsForPodSandbox(sb)
-	c.state.sandboxes.Delete(id)
 	c.storageImgSvcMgr.RemoveImageService(id)
 	c.storageRuntimeSvcMgr.RemoveRuntimeService(id)
 

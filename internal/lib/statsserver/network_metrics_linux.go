@@ -3,6 +3,7 @@ package statsserver
 import (
 	"fmt"
 
+	"github.com/containernetworking/plugins/pkg/ns"
 	"github.com/prometheus/procfs"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 
@@ -45,21 +46,32 @@ func (ss *StatsServer) readNetDev(sb *sandbox.Sandbox) (procfs.NetDev, error) {
 		return proc.NetDev()
 	}
 
-	for _, ctr := range sb.Containers().List() {
-		pid, err := ctr.Pid()
-		if err != nil {
-			continue
-		}
-
-		proc, err := procfs.NewProc(pid)
-		if err != nil {
-			continue
-		}
-
-		return proc.NetDev()
+	// Read the statistics from within the pod network namespace like
+	// populateNetworkUsage does, rather than through the PID of one of the
+	// containers: getting a PID waits for the container's op lock, which a
+	// stop holds for its whole grace period, while the caller holds the
+	// stats server lock.
+	nsPath := sb.NetNsPath()
+	if nsPath == "" {
+		return nil, fmt.Errorf("no network namespace for sandbox %s", sb.ID())
 	}
 
-	return nil, fmt.Errorf("no running container in sandbox %s", sb.ID())
+	var netDev procfs.NetDev
+
+	err := ns.WithNetNSPath(nsPath, func(ns.NetNS) error {
+		// /proc/net follows the namespace of the main thread, so use the
+		// one of the current thread, which has joined the namespace.
+		fs, err := procfs.NewFS("/proc/thread-self")
+		if err != nil {
+			return err
+		}
+
+		netDev, err = fs.NetDev()
+
+		return err
+	})
+
+	return netDev, err
 }
 
 func generateSandboxNetworkMetrics(sb *sandbox.Sandbox, iface *procfs.NetDevLine) []*types.Metric {

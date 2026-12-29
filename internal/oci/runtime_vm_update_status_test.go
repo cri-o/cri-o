@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/containerd/ttrpc"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	rspec "github.com/opencontainers/runtime-spec/specs-go"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -39,9 +41,14 @@ type fakeTaskService struct {
 	stateErr       error
 	stateCtx       context.Context
 	stateBlock     bool
-	startErr       error
-	waitResp       *task.WaitResponse
-	waitErr        error
+	statsErr       error
+	statsCtx       context.Context
+	// statsBlock blocks Stats until it gets closed, regardless of the
+	// context, like a request write to a shim which stopped reading.
+	statsBlock chan struct{}
+	startErr   error
+	waitResp   *task.WaitResponse
+	waitErr    error
 }
 
 func (f *fakeTaskService) Start(
@@ -78,6 +85,18 @@ func (f *fakeTaskService) State(
 	}
 
 	return f.stateResp, nil
+}
+
+func (f *fakeTaskService) Stats(
+	ctx context.Context, _ *task.StatsRequest,
+) (*task.StatsResponse, error) {
+	f.statsCtx = ctx
+
+	if f.statsBlock != nil {
+		<-f.statsBlock
+	}
+
+	return nil, f.statsErr
 }
 
 func (f *fakeTaskService) Delete(
@@ -415,6 +434,26 @@ var _ = t.Describe("RuntimeVM StopContainer after restore", func() {
 		Expect(r.HasTask()).To(BeFalse())
 		Expect(r.StopContainer(context.Background(), c, 30)).To(Succeed())
 	})
+
+	It("should fail without leaking the waiter when the shim is not connected", func() {
+		c := newTestContainerWithBundle(GinkgoT().TempDir())
+		c.SetState(&oci.ContainerState{})
+		c.State().Status = oci.ContainerStateRunning
+
+		r := oci.NewRuntimeVM()
+		Expect(r.HasTask()).To(BeFalse())
+
+		// Both the wait and the kill fail, so the stop returns without
+		// reading the result of the waiter, which must still exit.
+		err := r.StopContainer(context.Background(), c, 30)
+		Expect(err).To(MatchError(ContainSubstring("is not connected")))
+
+		Eventually(func() string {
+			buf := make([]byte, 1<<20)
+
+			return string(buf[:runtime.Stack(buf, true)])
+		}).ShouldNot(ContainSubstring("(*runtimeVM).StopContainer.func"))
+	})
 })
 
 var _ = t.Describe("RuntimeVM DeleteContainer after restore", func() {
@@ -450,6 +489,27 @@ var _ = t.Describe("RuntimeVM kill", func() {
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("is not connected"))
 		Expect(alive).To(BeFalse())
+	})
+
+	It("should return an error instead of panicking when the shim is not connected", func() {
+		c := newTestContainerWithBundle(GinkgoT().TempDir())
+		c.SetState(&oci.ContainerState{})
+
+		r := oci.NewRuntimeVM()
+		Expect(r.HasTask()).To(BeFalse())
+
+		Expect(r.Kill(context.Background(), c.ID(), "", syscall.SIGTERM)).To(
+			MatchError(ContainSubstring("is not connected")),
+		)
+		Expect(r.PauseContainer(context.Background(), c)).To(
+			MatchError(ContainSubstring("is not connected")),
+		)
+		Expect(r.UnpauseContainer(context.Background(), c)).To(
+			MatchError(ContainSubstring("is not connected")),
+		)
+		Expect(r.UpdateContainer(context.Background(), c, &rspec.LinuxResources{})).To(
+			MatchError(ContainSubstring("is not connected")),
+		)
 	})
 
 	It("should propagate errors that are not ttrpc.ErrClosed", func() {

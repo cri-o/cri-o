@@ -1430,7 +1430,7 @@ func (r *runtimeOCI) UnpauseContainer(ctx context.Context, c *Container) error {
 	return err
 }
 
-// ContainerStats provides statistics of a container.
+// CgroupStats provides cgroup statistics of a container.
 func (r *runtimeOCI) CgroupStats(
 	ctx context.Context,
 	c *Container,
@@ -1439,9 +1439,10 @@ func (r *runtimeOCI) CgroupStats(
 	_, span := log.StartSpan(ctx)
 	defer span.End()
 
-	c.opLock.RLock()
-	defer c.opLock.RUnlock()
-
+	// Do not take opLock: reading the cgroup files needs no serialization with
+	// runtime operations, and a stop holds opLock for its whole grace period.
+	// Waiting for it here would stall the stats collection of every container
+	// on the node. A cgroup removed meanwhile just yields an error.
 	return r.config.CgroupManager().ContainerCgroupStats(cgroup, c.ID())
 }
 
@@ -1454,10 +1455,8 @@ func (r *runtimeOCI) DiskStats(
 	_, span := log.StartSpan(ctx)
 	defer span.End()
 
-	c.opLock.RLock()
-	defer c.opLock.RUnlock()
-
-	// Get disk usage from the container's mount point
+	// Do not take opLock for the same reason as in CgroupStats. The mount point
+	// is set before the container gets added to the state and never changes.
 	mountPoint := c.MountPoint()
 	if mountPoint == "" {
 		return nil, fmt.Errorf("container %s has no mount point", c.ID())
