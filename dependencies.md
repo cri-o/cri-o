@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Tue, 29 Dec 2026 13:38:06 UTC for commit [799c3e3][0]._
+_Generated on Tue, 29 Dec 2026 15:16:42 UTC for commit [49620fa][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/799c3e3f63ba594938d228f12a11ebbbd7c12750
+[0]: https://github.com/cri-o/cri-o/commit/49620fa230781dd18e9903cf8e22c6c54602a228
 
 ## Outdated Dependencies
 
@@ -13,8 +13,8 @@ _Generated on Tue, 29 Dec 2026 13:38:06 UTC for commit [799c3e3][0]._
 | github.com/containers/conmon                           | v2.0.20+incompatible               | v2.2.1+incompatible                | true   | true             |
 | github.com/intel/goresctrl                             | v0.14.0                            | v0.15.0                            | true   | true             |
 | github.com/kata-containers/kata-containers/src/runtime | v0.0.0-20250828155603-754f07cff239 | v0.0.0-20261228215145-2f70ef57a656 | true   | true             |
-| github.com/onsi/ginkgo/v2                              | v2.36.0                            | v2.41.0                            | true   | true             |
-| github.com/onsi/gomega                                 | v1.45.0                            | v1.47.6                            | true   | true             |
+| github.com/onsi/ginkgo/v2                              | v2.36.0                            | v2.41.1                            | true   | true             |
+| github.com/onsi/gomega                                 | v1.45.0                            | v1.47.7                            | true   | true             |
 | go.podman.io/common                                    | v0.68.1                            | v0.70.0                            | true   | true             |
 | go.podman.io/image/v5                                  | v5.40.0                            | v5.42.1                            | true   | true             |
 | go.podman.io/storage                                   | v1.63.0                            | v1.65.1                            | true   | true             |
@@ -27,7 +27,7 @@ _Generated on Tue, 29 Dec 2026 13:38:06 UTC for commit [799c3e3][0]._
 | capnproto.org/go/capnp/v3                                                   | v3.1.0-alpha.2                        |                                    | false  | true             |
 | cel.dev/expr                                                                | v0.25.3                               | v0.27.0                            | false  | true             |
 | chainguard.dev/go-grpc-kit                                                  | v0.17.17                              | v0.22.0                            | false  | true             |
-| chainguard.dev/sdk                                                          | v0.1.55                               | v0.6.28                            | false  | true             |
+| chainguard.dev/sdk                                                          | v0.1.55                               | v0.6.29                            | false  | true             |
 | cloud.google.com/go                                                         | v0.123.0                              |                                    | false  | true             |
 | cloud.google.com/go/accessapproval                                          | v1.8.8                                | v1.16.0                            | false  | true             |
 | cloud.google.com/go/accesscontextmanager                                    | v1.9.7                                | v1.18.0                            | false  | true             |
@@ -452,8 +452,8 @@ _Generated on Tue, 29 Dec 2026 13:38:06 UTC for commit [799c3e3][0]._
 | github.com/olekukonko/errors                                                | v1.2.0                                | v1.3.0                             | false  | true             |
 | github.com/olekukonko/ll                                                    | v0.1.6                                | v0.1.10                            | false  | true             |
 | github.com/olekukonko/tablewriter                                           | v1.1.5                                |                                    | false  | true             |
-| github.com/onsi/ginkgo/v2                                                   | v2.36.0                               | v2.41.0                            | true   | true             |
-| github.com/onsi/gomega                                                      | v1.45.0                               | v1.47.6                            | true   | true             |
+| github.com/onsi/ginkgo/v2                                                   | v2.36.0                               | v2.41.1                            | true   | true             |
+| github.com/onsi/gomega                                                      | v1.45.0                               | v1.47.7                            | true   | true             |
 | github.com/opencontainers/cgroups                                           | v0.1.2                                |                                    | true   | true             |
 | github.com/opencontainers/go-digest                                         | v1.0.0                                |                                    | true   | true             |
 | github.com/opencontainers/image-spec                                        | v1.1.1                                |                                    | true   | true             |
