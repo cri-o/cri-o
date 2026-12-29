@@ -60,8 +60,9 @@ type Sandbox struct {
 	nsOpts             *types.NamespaceOption
 	dnsConfig          *types.DNSConfig
 	stopMutex          sync.RWMutex
-	// stateMutex protects the use of created, stopped and networkStopped bools
-	// which are all fields that can change at runtime
+	// stateMutex protects the fields that can change at runtime: the created,
+	// stopped and networkStopped bools, as well as podLinuxOverhead and
+	// podLinuxResources
 	stateMutex        sync.RWMutex
 	created           bool
 	stopped           bool
@@ -270,12 +271,37 @@ func (s *Sandbox) PortMappings() []*hostport.PortMapping {
 
 // PodLinuxOverhead returns the overheads associated with this sandbox.
 func (s *Sandbox) PodLinuxOverhead() *types.LinuxContainerResources {
+	s.stateMutex.RLock()
+	defer s.stateMutex.RUnlock()
+
 	return s.podLinuxOverhead
 }
 
 // PodLinuxResources returns the sum of container resources for this sandbox.
 func (s *Sandbox) PodLinuxResources() *types.LinuxContainerResources {
+	s.stateMutex.RLock()
+	defer s.stateMutex.RUnlock()
+
 	return s.podLinuxResources
+}
+
+// SetPodLinuxOverheadAndResources stores the pod-level overhead and resources
+// of a sandbox update, e.g. an in-place pod resize, so that the state handed to
+// NRI plugins synchronizing afterwards reflects them. A nil argument leaves the
+// corresponding value unchanged.
+func (s *Sandbox) SetPodLinuxOverheadAndResources(
+	overhead, resources *types.LinuxContainerResources,
+) {
+	s.stateMutex.Lock()
+	defer s.stateMutex.Unlock()
+
+	if overhead != nil {
+		s.podLinuxOverhead = overhead
+	}
+
+	if resources != nil {
+		s.podLinuxResources = resources
+	}
 }
 
 // AddContainer adds a container to the sandbox.

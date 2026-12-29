@@ -386,4 +386,38 @@ var _ = t.Describe("Sandbox", func() {
 			Expect(testSandbox.NeedsInfra(manageNS)).To(BeFalse())
 		})
 	})
+
+	t.Describe("SetPodLinuxOverheadAndResources", func() {
+		It("should update the stored pod resources", func() {
+			// Given
+			Expect(testSandbox.PodLinuxOverhead()).To(BeNil())
+			Expect(testSandbox.PodLinuxResources()).To(BeNil())
+
+			overhead := &types.LinuxContainerResources{CpuPeriod: 10000}
+			resources := &types.LinuxContainerResources{MemoryLimitInBytes: 1024}
+
+			// When
+			testSandbox.SetPodLinuxOverheadAndResources(overhead, resources)
+
+			// Then
+			Expect(testSandbox.PodLinuxOverhead()).To(Equal(overhead))
+			Expect(testSandbox.PodLinuxResources()).To(Equal(resources))
+		})
+
+		It("should keep the stored value for nil arguments", func() {
+			// Given
+			overhead := &types.LinuxContainerResources{CpuPeriod: 10000}
+			resources := &types.LinuxContainerResources{MemoryLimitInBytes: 1024}
+			testSandbox.SetPodLinuxOverheadAndResources(overhead, resources)
+
+			newResources := &types.LinuxContainerResources{MemoryLimitInBytes: 2048}
+
+			// When
+			testSandbox.SetPodLinuxOverheadAndResources(nil, newResources)
+
+			// Then
+			Expect(testSandbox.PodLinuxOverhead()).To(Equal(overhead))
+			Expect(testSandbox.PodLinuxResources()).To(Equal(newResources))
+		})
+	})
 })

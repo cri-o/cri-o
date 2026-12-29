@@ -2,12 +2,16 @@ package nri
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/containerd/nri/pkg/api"
+	"github.com/containerd/nri/pkg/stub"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/stretchr/testify/require"
 
@@ -162,6 +166,108 @@ func newTestLocal(t *testing.T) *local {
 	t.Cleanup(l.Stop)
 
 	return l
+}
+
+// TestUpdatePodSandboxAppliesUnderLock checks that the values stored for an
+// accepted update are applied while the NRI lock is still held. The same lock
+// serializes plugin synchronization, so applying the values outside of it
+// would let a plugin synchronizing in between observe a stale snapshot.
+func TestUpdatePodSandboxAppliesUnderLock(t *testing.T) {
+	l := newTestLocal(t)
+	pod := &testPodSandbox{PodSandbox: &api.PodSandbox{Id: "pod"}}
+
+	var applied, locked bool
+
+	err := l.UpdatePodSandbox(
+		t.Context(),
+		pod,
+		&api.LinuxResources{},
+		&api.LinuxResources{},
+		func() {
+			applied = true
+
+			if l.TryLock() {
+				l.Unlock()
+
+				return
+			}
+
+			locked = true
+		},
+	)
+	require.NoError(t, err)
+	require.True(t, applied, "values applied for an accepted update")
+	require.True(t, locked, "values applied outside of the NRI lock")
+}
+
+// TestUpdatePodSandboxDoesNotApplyOnRejection checks that the values are not
+// applied when a plugin rejects the update. A rejected update must leave the
+// sandbox holding the previously applied values.
+func TestUpdatePodSandboxDoesNotApplyOnRejection(t *testing.T) {
+	// The socket path has to stay short, the length of a unix socket path
+	// is limited by the kernel.
+	dir, err := os.MkdirTemp("", "nri") //nolint:usetesting // the socket path must stay short
+	require.NoError(t, err)
+	t.Cleanup(func() { os.RemoveAll(dir) })
+
+	socket := filepath.Join(dir, "nri.sock")
+	cfg := config.New()
+	cfg.SocketPath = socket
+
+	l, err := New(cfg)
+	require.NoError(t, err)
+	t.Cleanup(l.Stop)
+
+	oldDomain := domains.domain
+	domains.domain = &testDomain{}
+
+	t.Cleanup(func() { domains.domain = oldDomain })
+
+	require.NoError(t, l.Start())
+
+	// The plugin name has to carry its index, the runtime rejects a name
+	// which cannot be parsed.
+	t.Setenv(api.PluginNameEnvVar, "00-test")
+	t.Setenv(api.PluginIdxEnvVar, "00")
+
+	pod := &testPodSandbox{PodSandbox: &api.PodSandbox{Id: "pod"}}
+
+	plugin := &testUpdatePodPlugin{err: errors.New("update rejected")}
+
+	stubPlugin, err := stub.New(
+		plugin,
+		stub.WithSocketPath(socket),
+	)
+	require.NoError(t, err)
+	require.NoError(t, stubPlugin.Start(t.Context()))
+	t.Cleanup(stubPlugin.Stop)
+
+	var applied bool
+
+	// The runtime registers the plugin asynchronously, retry until it has
+	// handled a request.
+	deadline := time.Now().Add(10 * time.Second)
+
+	for {
+		applied = false
+
+		err = l.UpdatePodSandbox(
+			t.Context(),
+			pod,
+			&api.LinuxResources{},
+			&api.LinuxResources{},
+			func() { applied = true },
+		)
+
+		if plugin.handled.Load() || time.Now().After(deadline) {
+			break
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	require.Error(t, err)
+	require.False(t, applied, "values applied for a rejected update")
 }
 
 // TestUntrackedContainerSkipsConversion checks that stop and remove
@@ -324,4 +430,22 @@ type testDomain struct {
 
 func (d *testDomain) UpdateContainer(ctx context.Context, update *api.ContainerUpdate) error {
 	return d.update(ctx, update)
+}
+
+func (d *testDomain) ListPodSandboxes(context.Context) []PodSandbox { return nil }
+
+func (d *testDomain) ListContainers() []Container { return nil }
+
+// testUpdatePodPlugin is an NRI plugin rejecting pod sandbox updates.
+type testUpdatePodPlugin struct {
+	err     error
+	handled atomic.Bool
+}
+
+func (p *testUpdatePodPlugin) UpdatePodSandbox(
+	context.Context, *api.PodSandbox, *api.LinuxResources, *api.LinuxResources,
+) error {
+	p.handled.Store(true)
+
+	return p.err
 }
