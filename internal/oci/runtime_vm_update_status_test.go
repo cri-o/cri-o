@@ -1,24 +1,29 @@
 package oci_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
 	task "github.com/containerd/containerd/api/runtime/task/v2"
 	tasktypes "github.com/containerd/containerd/api/types/task"
 	"github.com/containerd/ttrpc"
+	"github.com/containerd/typeurl"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	rspec "github.com/opencontainers/runtime-spec/specs-go"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
+	utilexec "k8s.io/utils/exec"
 
 	"github.com/cri-o/cri-o/internal/oci"
 	crioconfig "github.com/cri-o/cri-o/pkg/config"
@@ -107,6 +112,44 @@ func (f *fakeTaskService) Shutdown(
 	}
 
 	return nil, f.shutdownErr
+}
+
+// unreadStdinTaskService is a shim whose exec process exits without reading its
+// stdin.
+type unreadStdinTaskService struct {
+	fakeTaskService
+
+	stdin       *os.File
+	stdinClosed chan struct{}
+}
+
+func (s *unreadStdinTaskService) Exec(
+	_ context.Context, req *task.ExecProcessRequest,
+) (_ *emptypb.Empty, err error) {
+	s.stdin, err = os.Open(req.GetStdin())
+
+	return nil, err
+}
+
+func (s *unreadStdinTaskService) Wait(
+	ctx context.Context, req *task.WaitRequest,
+) (*task.WaitResponse, error) {
+	if err := s.stdin.Close(); err != nil {
+		return nil, err
+	}
+
+	// CRI-O closes the stdin of the process once the copy has ended.
+	<-s.stdinClosed
+
+	return s.fakeTaskService.Wait(ctx, req)
+}
+
+func (s *unreadStdinTaskService) CloseIO(
+	_ context.Context, _ *task.CloseIORequest,
+) (*emptypb.Empty, error) {
+	close(s.stdinClosed)
+
+	return nil, nil
 }
 
 func newTestContainerWithBundle(bundlePath string) *oci.Container {
@@ -605,6 +648,44 @@ var _ = t.Describe("RuntimeVM exec eligibility", func() {
 		var unknown *oci.ErrContainerStateUnknown
 		Expect(errors.As(err, &unknown)).To(BeTrue())
 		Expect(err.Error()).To(ContainSubstring("is not connected"))
+	})
+
+	It("should return the command result if it exits without reading all of stdin", func() {
+		// The same registration as in newRuntimeVM.
+		typeurl.Register(&rspec.Process{}, "types.containerd.io", "opencontainers/runtime-spec",
+			strconv.Itoa(rspec.VersionMajor), "Process")
+
+		execWithStdin := func(exitStatus uint32) error {
+			svc := &unreadStdinTaskService{
+				fakeTaskService: fakeTaskService{
+					stateResp: &task.StateResponse{Status: tasktypes.Status_RUNNING},
+					waitResp:  &task.WaitResponse{ExitStatus: exitStatus},
+				},
+				stdinClosed: make(chan struct{}),
+			}
+			r := oci.NewRuntimeVMWithHandler(&crioconfig.RuntimeHandler{
+				RuntimeRoot: GinkgoT().TempDir(),
+			})
+			r.SetTask(svc)
+
+			c := newTestContainerWithBundle(GinkgoT().TempDir())
+			c.SetSpec(&rspec.Spec{Process: &rspec.Process{}})
+
+			// The input has to be larger than the pipe buffer.
+			stdin := bytes.NewReader(make([]byte, 1024*1024))
+
+			return r.ExecContainer(
+				context.Background(), c, []string{"cmd"}, stdin, nil, nil, false, nil,
+			)
+		}
+
+		Expect(execWithStdin(0)).To(Succeed())
+
+		err := execWithStdin(3)
+
+		var exitErr utilexec.ExitError
+		Expect(errors.As(err, &exitErr)).To(BeTrue(), "unexpected error: %v", err)
+		Expect(exitErr.ExitStatus()).To(Equal(3))
 	})
 })
 

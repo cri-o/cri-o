@@ -546,7 +546,9 @@ func (r *runtimeOCI) ExecContainer(
 		execCmd.Env = append(execCmd.Env, "XDG_RUNTIME_DIR="+v)
 	}
 
-	var cmdErr, copyError error
+	var cmdErr error
+
+	stdinErr := make(chan error, 1)
 
 	if tty {
 		execCmd.WaitDelay = 30 * time.Second
@@ -566,15 +568,13 @@ func (r *runtimeOCI) ExecContainer(
 			u := c.Spec().Process.User
 			// Change the owner for the pipe to the user in the container
 			if err := unix.Fchown(int(r.Fd()), int(u.UID), int(u.GID)); err != nil {
+				r.Close()
+				w.Close()
+
 				return err
 			}
 
 			execCmd.Stdin = r
-
-			go func() {
-				_, copyError = pools.Copy(w, stdin)
-				w.Close()
-			}()
 		}
 
 		if stdout != nil {
@@ -587,12 +587,29 @@ func (r *runtimeOCI) ExecContainer(
 
 		pid, err := c.StartExecCmd(&execCmdWrapper{cmd: execCmd}, true)
 		if err != nil {
+			if stdin != nil {
+				r.Close()
+				w.Close()
+			}
+
 			return err
 		}
 		defer c.DeleteExecPID(pid)
 
-		// The read side of the pipe should be closed after the container process has been started.
-		if r != nil {
+		if stdin != nil {
+			go func() {
+				defer w.Close()
+
+				// A command can exit without reading all of its input, which
+				// is not an error. EPIPE is ignored like in os/exec.
+				if _, err := pools.Copy(w, stdin); err != nil && !errors.Is(err, unix.EPIPE) {
+					log.Warnf(ctx, "Stdin copy error: %v", err)
+
+					stdinErr <- err
+				}
+			}()
+
+			// The read side of the pipe should be closed after the container process has been started.
 			if err := r.Close(); err != nil {
 				if waitErr := execCmd.Wait(); waitErr != nil {
 					return fmt.Errorf("%w: %w", waitErr, err)
@@ -605,15 +622,21 @@ func (r *runtimeOCI) ExecContainer(
 		cmdErr = execCmd.Wait()
 	}
 
-	if copyError != nil {
-		return copyError
-	}
-
 	if exitErr, ok := errors.AsType[*exec.ExitError](cmdErr); ok {
 		return &utilexec.ExitErrorWrapper{ExitError: exitErr}
 	}
 
-	return cmdErr
+	if cmdErr != nil {
+		return cmdErr
+	}
+
+	// Do not wait for the copy, it can still be blocked on reading stdin.
+	select {
+	case err := <-stdinErr:
+		return fmt.Errorf("copy stdin: %w", err)
+	default:
+		return nil
+	}
 }
 
 // ExecSyncContainer execs a command in a container and returns it's stdout, stderr and return code.
