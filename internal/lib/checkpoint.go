@@ -12,7 +12,6 @@ import (
 	"github.com/checkpoint-restore/go-criu/v8/stats"
 	rspec "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/opencontainers/runtime-tools/generate"
-	"go.podman.io/common/pkg/crutils"
 	"go.podman.io/storage/pkg/archive"
 
 	"github.com/cri-o/cri-o/internal/annotations"
@@ -387,7 +386,7 @@ func (c *ContainerServer) exportCheckpoint(
 		return fmt.Errorf("not able to get mountpoint for container %q: %w", id, err)
 	}
 
-	addToTarFiles, err := crutils.CRCreateRootFsDiffTar(&rootFsChanges, mountPoint, dest)
+	addToTarFiles, err := createRootFsDiffTar(&rootFsChanges, mountPoint, dest)
 	if err != nil {
 		return err
 	}
