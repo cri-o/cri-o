@@ -33,5 +33,10 @@ func (s *Server) UpdatePodSandboxResources(
 		return nil, err
 	}
 
+	err = s.nri.postUpdatePodSandbox(ctx, sb, req.GetOverhead(), req.GetResources())
+	if err != nil {
+		log.Warnf(ctx, "NRI post-update failed for pod sandbox %q: %v", sb.ID(), err)
+	}
+
 	return &types.UpdatePodSandboxResourcesResponse{}, nil
 }
