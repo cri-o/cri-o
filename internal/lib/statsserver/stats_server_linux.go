@@ -394,12 +394,28 @@ func criMemStats(memStats *cgroups.MemoryStats, systemNano int64) *types.MemoryU
 
 func criSwapStats(memStats *cgroups.MemoryStats, systemNano int64) *types.SwapUsage {
 	swapUsage := computeSwapUsage(memStats)
-
-	return &types.SwapUsage{
-		Timestamp:          systemNano,
-		SwapUsageBytes:     &types.UInt64Value{Value: swapUsage},
-		SwapAvailableBytes: &types.UInt64Value{Value: memStats.SwapUsage.Limit - swapUsage},
+	swapStats := &types.SwapUsage{
+		Timestamp:      systemNano,
+		SwapUsageBytes: &types.UInt64Value{Value: swapUsage},
 	}
+
+	swapLimit := memStats.SwapUsage.Limit
+	if node.CgroupIsV2() {
+		// SwapUsage.Limit is mem+swap on cgroup v2; use the swap-only limit.
+		swapLimit = memStats.SwapOnlyUsage.Limit
+	}
+
+	// CRI has no unlimited sentinel; leave it unset, like the kubelet does.
+	if swapLimit != math.MaxUint64 {
+		var available uint64
+		if swapLimit > swapUsage {
+			available = swapLimit - swapUsage
+		}
+
+		swapStats.SwapAvailableBytes = &types.UInt64Value{Value: available}
+	}
+
+	return swapStats
 }
 
 func criProcessStats(pStats *cgroups.PidsStats, systemNano int64) *types.ProcessUsage {
