@@ -186,6 +186,26 @@ function assert_linked_logs_readonly() {
 	[ "$output" == "2048" ]
 }
 
+@test "container ulimits override matching defaults" {
+	if [[ $RUNTIME_TYPE == pod ]]; then
+		skip "not yet supported by conmonrs"
+	fi
+	if ! check_crictl_version 1.38; then
+		skip "requires crictl with per-container ulimits support"
+	fi
+	OVERRIDE_OPTIONS="--default-ulimits nofile=128:256 --default-ulimits nproc=1024:2048" start_crio
+
+	jq '  .command = ["/bin/sh", "-c", "sleep 600"]
+		| .linux.security_context.ulimits = [
+			{"name": "nofile", "soft": {"value": 512}, "hard": {"value": 1024}}
+		]' \
+		"$TESTDATA"/container_config.json > "$newconfig"
+	ctr_id=$(crictl run "$newconfig" "$TESTDATA"/sandbox_config.json)
+
+	output=$(crictl exec --sync "$ctr_id" sh -c "ulimit -n; ulimit -Hn; ulimit -u; ulimit -Hu")
+	[ "$output" == $'512\n1024\n1024\n2048' ]
+}
+
 @test "ctr remove" {
 	start_crio
 	ctr_id=$(crictl run "$TESTDATA"/container_redis.json "$TESTDATA"/sandbox_config.json)

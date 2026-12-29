@@ -760,7 +760,10 @@ func (s *Server) createSandboxContainer(
 
 	securityContext := setContainerConfigSecurityContext(containerConfig)
 
-	specgen := s.getSpecGen(ctr, containerConfig)
+	specgen, err := s.getSpecGen(ctr, containerConfig)
+	if err != nil {
+		return nil, err
+	}
 
 	imgInfo, err := s.resolveAndVerifyContainerImage(ctx, ctr, sb)
 	if err != nil {

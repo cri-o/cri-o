@@ -26,6 +26,7 @@ import (
 
 	"github.com/cri-o/cri-o/internal/config/device"
 	"github.com/cri-o/cri-o/internal/config/node"
+	"github.com/cri-o/cri-o/internal/config/ulimits"
 	ctrfactory "github.com/cri-o/cri-o/internal/factory/container"
 	"github.com/cri-o/cri-o/internal/lib"
 	"github.com/cri-o/cri-o/internal/lib/sandbox"
@@ -1084,13 +1085,17 @@ func isSubDirectoryOf(base, target string) bool {
 func (s *Server) getSpecGen(
 	ctr ctrfactory.Container,
 	containerConfig *types.ContainerConfig,
-) *generate.Generator {
+) (*generate.Generator, error) {
 	specgen := ctr.Spec()
 	specgen.HostSpecific = true
 	specgen.ClearProcessRlimits()
 
 	for _, u := range s.config.Ulimits() {
 		specgen.AddProcessRlimits(u.Name, u.Hard, u.Soft)
+	}
+
+	if err := ulimits.ApplyContainer(specgen, containerConfig.GetLinux().GetSecurityContext().GetUlimits()); err != nil {
+		return nil, fmt.Errorf("applying container ulimits: %w", err)
 	}
 
 	specgen.SetRootReadonly(ctr.ReadOnly(s.config.ReadOnly))
@@ -1118,7 +1123,7 @@ func (s *Server) getSpecGen(
 		}
 	}
 
-	return specgen
+	return specgen, nil
 }
 
 func (s *Server) specSetApparmorProfile(
