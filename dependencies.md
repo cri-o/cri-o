@@ -1,8 +1,8 @@
 # CRI-O Dependency Report
 
-_Generated on Tue, 29 Dec 2026 10:20:47 UTC for commit [64291d3][0]._
+_Generated on Tue, 29 Dec 2026 11:57:39 UTC for commit [d215721][0]._
 
-[0]: https://github.com/cri-o/cri-o/commit/64291d3de0cb63bb34f010b6917ccfdddc8d6d6a
+[0]: https://github.com/cri-o/cri-o/commit/d215721942e9a931aff7e1fe1416d3b767b065f3
 
 ## Outdated Dependencies
 
