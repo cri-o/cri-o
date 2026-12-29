@@ -132,6 +132,23 @@ func TestComputeAnonMemory(t *testing.T) {
 	}
 }
 
+// TestComputeFileMemory verifies that computeFileMemory reads the cgroup v2
+// active_file and inactive_file keys.
+func TestComputeFileMemory(t *testing.T) {
+	t.Parallel()
+
+	memStats := testMemoryStats()
+
+	activeFile, inactiveFile := computeFileMemory(&memStats)
+	if activeFile != memStats.Stats["active_file"] {
+		t.Errorf("activeFile: got %d, want %d", activeFile, memStats.Stats["active_file"])
+	}
+
+	if inactiveFile != memStats.Stats["inactive_file"] {
+		t.Errorf("inactiveFile: got %d, want %d", inactiveFile, memStats.Stats["inactive_file"])
+	}
+}
+
 // TestComputeTransparentHugepages verifies that computeTransparentHugepages
 // reports the cgroup v2 THP counters and zero for cgroup v1, which has no THP
 // accounting.
@@ -225,6 +242,41 @@ func TestContainerMemoryExtraMetricValues(t *testing.T) {
 	}
 }
 
+// TestContainerMemoryFileMetricValues verifies that
+// generateContainerMemoryMetrics wires the file memory helper to the
+// cAdvisor-compatible total_active/inactive_file metric names.
+func TestContainerMemoryFileMetricValues(t *testing.T) {
+	t.Parallel()
+
+	ctr := newTestContainer(t)
+	memStats := testMemoryStats()
+
+	values := make(map[string]uint64)
+	for _, m := range generateContainerMemoryMetrics(ctr, &memStats) {
+		values[m.GetName()] = m.GetValue().GetValue()
+	}
+
+	activeFile, inactiveFile := computeFileMemory(&memStats)
+
+	want := map[string]uint64{
+		"container_memory_total_active_file_bytes":   activeFile,
+		"container_memory_total_inactive_file_bytes": inactiveFile,
+	}
+
+	for name, wantValue := range want {
+		got, ok := values[name]
+		if !ok {
+			t.Errorf("metric %q not generated", name)
+
+			continue
+		}
+
+		if got != wantValue {
+			t.Errorf("metric %q: got value %d, want %d", name, got, wantValue)
+		}
+	}
+}
+
 // descriptorLabelCounts builds a lookup from metric name to expected label count.
 func descriptorLabelCounts() map[string]int {
 	m := make(map[string]int)
@@ -302,6 +354,8 @@ func testMemoryStats() cgroups.MemoryStats {
 		Stats: map[string]uint64{
 			"total_rss":           512 * 1024,
 			"total_inactive_file": 64 * 1024,
+			"inactive_file":       48 * 1024,
+			"active_file":         80 * 1024,
 			"total_mapped_file":   32 * 1024,
 			"pgfault":             100,
 			"pgmajfault":          5,
