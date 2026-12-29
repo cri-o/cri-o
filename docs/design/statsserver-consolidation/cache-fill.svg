@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="review-proposed-cache-fill-title review-proposed-cache-fill-desc" id="review-proposed-cache-fill-root">
+        <title id="review-proposed-cache-fill-title">How the proposed cache is filled in periodic mode</title>
+        <desc id="review-proposed-cache-fill-desc">With a positive collection period, independent stats and metrics refreshes plus on-demand cache misses fill the sandbox stats cache, a container stats cache shared by nested and standalone stats, and the sandbox metrics cache, each write passing the lifecycle token and newer-stats check.</desc>
+        <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
+      #review-proposed-cache-fill-root { --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #review-proposed-cache-fill-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #review-proposed-cache-fill-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#review-proposed-cache-fill-root .diagram-container { overflow-x: visible; }
+}</style>
+<marker id="review-proposed-cache-fill-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="review-proposed-cache-fill-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+<marker id="review-proposed-cache-fill-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+<!-- zones -->
+<rect x="40" y="56" width="240" height="520" rx="8" fill="#2d3142" stroke="#2d3142" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+<rect x="48" y="60" width="200" height="12" rx="2" fill="#f5f5f5"/>
+<text x="148" y="69" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">FILL TRIGGERS · COLLECTION_PERIOD &gt; 0</text>
+<rect x="344" y="56" width="296" height="520" rx="8" fill="#2d3142" stroke="#2d3142" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+<rect x="352" y="60" width="128" height="12" rx="2" fill="#f5f5f5"/>
+<text x="416" y="69" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">COLLECT · PER-RPC READS</text>
+<rect x="720" y="56" width="272" height="432" rx="8" fill="#2d3142" stroke="#2d3142" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+<rect x="728" y="60" width="196" height="12" rx="2" fill="#f5f5f5"/>
+<text x="826" y="69" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">CACHE · TOKEN + NEWER CHECK ON WRITE</text>
+<rect x="1024" y="56" width="224" height="432" rx="8" fill="#2d3142" stroke="#2d3142" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+<rect x="1032" y="60" width="68" height="12" rx="2" fill="#f5f5f5"/>
+<text x="1066" y="69" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">CRI READERS</text>
+<!-- connectors -->
+<path d="M 264,120 H 360" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-cache-fill-arrow)"/>
+<path d="M 264,264 H 304 Q 312,264 312,256 V 144 Q 312,136 320,136 H 360" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-cache-fill-arrow)"/>
+<path d="M 264,288 H 360" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-cache-fill-arrow)"/>
+<path d="M 264,424 H 360" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-cache-fill-arrow)"/>
+<path d="M 264,528 H 312 Q 320,528 320,520 V 464 Q 320,456 328,456 H 360" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-cache-fill-arrow)"/>
+<path d="M 624,120 H 736" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-cache-fill-arrow)"/>
+<path d="M 624,140 H 672 Q 680,140 680,148 V 240 Q 680,248 688,248 H 736" fill="none" stroke="#bf4520" stroke-width="1.4" marker-end="url(#review-proposed-cache-fill-arrow-accent)"/>
+<path d="M 624,288 H 736" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-cache-fill-arrow)"/>
+<path d="M 624,440 H 736" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-cache-fill-arrow)"/>
+<path d="M 976,120 H 1040" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-cache-fill-arrow)"/>
+<path d="M 976,248 H 1000 Q 1008,248 1008,240 V 144 Q 1008,136 1016,136 H 1040" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-cache-fill-arrow)"/>
+<path d="M 976,280 H 1040" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-cache-fill-arrow)"/>
+<path d="M 976,440 H 1040" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-cache-fill-arrow)"/>
+<!-- labels -->
+<rect x="320" y="180" width="68" height="12" rx="2" fill="#f5f5f5"/>
+<text x="354" y="189" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">SANDBOX MISS</text>
+<rect x="272" y="300" width="80" height="12" rx="2" fill="#f5f5f5"/>
+<text x="312" y="309" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">CONTAINER MISS</text>
+<rect x="642" y="100" width="76" height="12" rx="2" fill="#f5f5f5"/>
+<text x="680" y="109" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">SANDBOX STATS</text>
+<rect x="688" y="180" width="64" height="12" rx="2" fill="#f5f5f5"/>
+<text x="720" y="189" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">CHILD STATS</text>
+<rect x="658" y="296" width="44" height="12" rx="2" fill="#f5f5f5"/>
+<text x="680" y="305" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">ON MISS</text>
+<rect x="658" y="420" width="44" height="12" rx="2" fill="#f5f5f5"/>
+<text x="680" y="429" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">METRICS</text>
+<rect x="1016" y="176" width="48" height="23" rx="2" fill="#f5f5f5"/>
+<text x="1040" y="185" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">LIVE</text>
+<text x="1040" y="196" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">CHILDREN</text>
+<!-- nodes -->
+<rect x="56" y="92" width="208" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="56" y="92" width="208" height="56" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+<text x="160" y="111.3" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Stats refresh</text>
+<text x="160" y="124.7" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">every collection_period</text>
+<text x="160" y="137.7" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">all sandboxes</text>
+<rect x="56" y="248" width="208" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="56" y="248" width="208" height="64" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+<text x="160" y="271.3" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Stats RPC cache miss</text>
+<text x="160" y="284.7" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">on-demand</text>
+<text x="160" y="297.7" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">on-demand collection limit</text>
+<rect x="56" y="396" width="208" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="56" y="396" width="208" height="56" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+<text x="160" y="415.3" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Metrics refresh</text>
+<text x="160" y="428.7" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">independent of stats refresh</text>
+<text x="160" y="441.7" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">every collection_period</text>
+<rect x="56" y="500" width="208" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="56" y="500" width="208" height="56" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+<text x="160" y="519.3" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Metrics RPC cache miss</text>
+<text x="160" y="532.7" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">on-demand</text>
+<text x="160" y="545.7" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">on-demand collection limit</text>
+<rect x="360" y="88" width="264" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="360" y="88" width="264" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="492" y="111.3" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Sandbox stats collection</text>
+<text x="492" y="124.7" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">sandbox cgroup + each running container</text>
+<text x="492" y="137.7" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">stats inputs only</text>
+<rect x="360" y="260" width="264" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="360" y="260" width="264" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="492" y="285.8" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Container stats read</text>
+<text x="492" y="299.2" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">one container</text>
+<rect x="360" y="408" width="264" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="360" y="408" width="264" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="492" y="431.3" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Sandbox metrics collection</text>
+<text x="492" y="444.7" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">enabled metric inputs only</text>
+<text x="492" y="457.7" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">blocking here never delays stats</text>
+<rect x="736" y="92" width="240" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="736" y="92" width="240" height="56" rx="6" fill="#2d3142" stroke="#4f5d75" stroke-width="1" fill-opacity="0.05"/>
+<text x="856" y="117.8" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Sandbox stats (sboxStats)</text>
+<text x="856" y="131.2" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">sandbox-level counters</text>
+<rect x="736" y="228" width="240" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="736" y="228" width="240" height="72" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+<text x="856" y="248.8" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Container stats (ctrStats)</text>
+<text x="856" y="262.2" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">current + previous: UsageNanoCores</text>
+<text x="856" y="275.2" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">written by refresh AND misses</text>
+<text x="856" y="288.2" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">one entry, nested + standalone</text>
+<rect x="736" y="412" width="240" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="736" y="412" width="240" height="56" rx="6" fill="#2d3142" stroke="#4f5d75" stroke-width="1" fill-opacity="0.05"/>
+<text x="856" y="437.8" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Sandbox metrics (sboxMetrics)</text>
+<text x="856" y="451.2" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">own freshness</text>
+<rect x="1040" y="88" width="192" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="1040" y="88" width="192" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="1136" y="111.3" fill="#2d3142" font-size="12" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ListPodSandboxStats</text>
+<text x="1136" y="124.7" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">sandbox entry + current</text>
+<text x="1136" y="137.7" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">members&#x27; container entries</text>
+<rect x="1040" y="252" width="192" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="1040" y="252" width="192" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="1136" y="277.8" fill="#2d3142" font-size="12" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ListContainerStats</text>
+<text x="1136" y="291.2" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">same history as nested</text>
+<rect x="1040" y="412" width="192" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="1040" y="412" width="192" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="1136" y="437.8" fill="#2d3142" font-size="12" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ListPodSandboxMetrics</text>
+<text x="1136" y="451.2" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">metrics entry</text>
+<text x="736" y="516" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">Today the refresh only writes sandbox entries: a standalone</text>
+<text x="736" y="536" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">container entry filled by a miss is never refreshed.</text>
+<line x1="40" y1="616" x2="1240" y2="616" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
+<text x="40" y="632" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+<rect x="40" y="644" width="14" height="10" rx="2" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+<text x="60" y="652" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Fill trigger</text>
+<rect x="152" y="644" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="172" y="652" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Collector / reader</text>
+<rect x="292" y="644" width="14" height="10" rx="2" fill="#2d3142" stroke="#4f5d75" stroke-width="1" fill-opacity="0.05"/>
+<text x="312" y="652" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Cache entry</text>
+<rect x="400" y="644" width="14" height="10" rx="2" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+<text x="420" y="652" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Shared container stats entry</text>
+<rect x="592" y="644" width="14" height="10" rx="2" fill="#2d3142" stroke="#2d3142" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.25"/>
+<text x="612" y="652" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Zone</text>
+<line x1="664" y1="649" x2="692" y2="649" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#review-proposed-cache-fill-arrow)"/>
+<text x="700" y="652" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Data flow</text>
+<line x1="776" y1="649" x2="804" y2="649" stroke="#bf4520" stroke-width="1.2" marker-end="url(#review-proposed-cache-fill-arrow-accent)"/>
+<text x="812" y="652" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">New: refresh writes container stats</text>
+
+      </svg>
