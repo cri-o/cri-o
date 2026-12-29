@@ -38,7 +38,7 @@ dependencies:
         match: "^Version:"
 
   - name: supported versions
-    version: '{"1.37", "1.36", "1.35"}'
+    version: '{"1.38", "1.37", "1.36", "1.35"}'
     refPaths:
       - path: internal/version/version.go
         match: ^var ReleaseMinorVersions =
