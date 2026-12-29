@@ -119,7 +119,6 @@ kata_skip_crio_wipe_tests:
   - 'test "internal_wipe eventually cleans network on forced restart of crio if network is slow to come up"'
   - 'test "recover from badly corrupted storage directory"'
 kata_skip_ctr_tests:
-  - 'test "ctr logging"'
   - 'test "ctr journald logging"'
   - 'test "ctr logging \[tty=true\]"'
   - 'test "ctr log max"'
