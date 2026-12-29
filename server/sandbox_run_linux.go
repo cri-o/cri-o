@@ -1784,6 +1784,10 @@ func (s *Server) configureAndSaveInfraContainer(
 	return nil
 }
 
+// infraContainerKillTimeout bounds the wait for the infra container to get
+// killed after its stop timeout expired when cleaning up a failed sandbox.
+const infraContainerKillTimeout = time.Minute
+
 func (s *Server) createAndStartInfraContainer(
 	ctx context.Context,
 	sb *libsandbox.Sandbox,
@@ -1810,27 +1814,19 @@ func (s *Server) createAndStartInfraContainer(
 		return err
 	}
 
-	if hooks := s.hooksRetriever.Get(ctx, sb.RuntimeHandler(), sb.Annotations()); hooks != nil {
-		if err := hooks.PreStart(ctx, container, sb); err != nil {
-			return fmt.Errorf("failed to run pre-stop hook for container %q: %w", sb.ID(), err)
-		}
-	}
+	// Register the runtime deletion right after creation, so that a failing
+	// PreStart hook or start does not leak the created container. The cleaner
+	// runs in reverse order, so the stop registered after a successful start
+	// runs before this deletion.
+	resourceCleaner.Add(ctx, "runSandbox: deleting container "+container.ID(), func() error {
+		// The cleanup may run after the request got canceled or timed out,
+		// which must not fail the deletion on every retry. The runtimes bound
+		// their calls themselves, like the shim requests of the VM runtime.
+		cleanupCtx := context.WithoutCancel(ctx)
 
-	s.generateCRIEvent(ctx, sb.InfraContainer(), types.ContainerEventType_CONTAINER_CREATED_EVENT)
+		log.Infof(cleanupCtx, "RunSandbox: deleting container %s", container.ID())
 
-	if err := s.ContainerServer.Runtime().StartContainer(ctx, container); err != nil {
-		return err
-	}
-
-	resourceCleaner.Add(ctx, "runSandbox: stopping container "+container.ID(), func() error {
-		// Clean-up steps from RemovePodSandbox
-		if err := s.stopContainer(ctx, container, stopTimeoutFromContext(ctx)); err != nil {
-			return errors.New("failed to stop container for removal")
-		}
-
-		log.Infof(ctx, "RunSandbox: deleting container %s", container.ID())
-
-		if err := s.ContainerServer.Runtime().DeleteContainer(ctx, container); err != nil {
+		if err := s.ContainerServer.Runtime().DeleteContainer(cleanupCtx, container); err != nil {
 			return fmt.Errorf(
 				"failed to delete container %s in pod sandbox %s: %w",
 				container.Name(),
@@ -1843,6 +1839,43 @@ func (s *Server) createAndStartInfraContainer(
 		// container, updating its status would create a new runtime
 		// implementation, which starts a conmon-rs server for the "pod"
 		// runtime type that nothing stops.
+		return nil
+	})
+
+	if hooks := s.hooksRetriever.Get(ctx, sb.RuntimeHandler(), sb.Annotations()); hooks != nil {
+		if err := hooks.PreStart(ctx, container, sb); err != nil {
+			return fmt.Errorf("failed to run pre-start hook for container %q: %w", sb.ID(), err)
+		}
+	}
+
+	s.generateCRIEvent(ctx, sb.InfraContainer(), types.ContainerEventType_CONTAINER_CREATED_EVENT)
+
+	if err := s.ContainerServer.Runtime().StartContainer(ctx, container); err != nil {
+		return err
+	}
+
+	resourceCleaner.Add(ctx, "runSandbox: stopping container "+container.ID(), func() error {
+		// The stop timeout is the remaining time of the request, or zero
+		// once the request got canceled or timed out, so the container gets
+		// killed right away then. The cleanup itself must not fail because
+		// of the request's cancellation, but the wait for the stop stays
+		// bounded.
+		var timeout int64
+		if ctx.Err() == nil {
+			timeout = max(stopTimeoutFromContext(ctx), 0)
+		}
+
+		stopCtx, cancel := context.WithTimeout(
+			context.WithoutCancel(ctx),
+			time.Duration(timeout)*time.Second+infraContainerKillTimeout,
+		)
+		defer cancel()
+
+		// Clean-up steps from RemovePodSandbox
+		if err := s.stopContainer(stopCtx, container, timeout); err != nil {
+			return fmt.Errorf("failed to stop container for removal: %w", err)
+		}
+
 		return nil
 	})
 
