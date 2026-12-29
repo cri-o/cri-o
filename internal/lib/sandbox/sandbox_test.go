@@ -42,6 +42,7 @@ var _ = t.Describe("Sandbox", func() {
 			hostname := "hostname"
 			portMappings := []*hostport.PortMapping{{}, {}}
 			hostNetwork := false
+			podNetwork := types.PodNetwork_POD_NETWORK_ISOLATED
 			createdAt := time.Now()
 
 			sbox := sandbox.NewBuilder()
@@ -63,6 +64,7 @@ var _ = t.Describe("Sandbox", func() {
 			sbox.SetHostname(hostname)
 			sbox.SetPortMappings(portMappings)
 			sbox.SetHostNetwork(hostNetwork)
+			sbox.SetPodNetwork(podNetwork)
 			sbox.SetProcessLabel(processLabel)
 			sbox.SetMountLabel(mountLabel)
 			sbox.SetCreatedAt(createdAt)
@@ -94,6 +96,7 @@ var _ = t.Describe("Sandbox", func() {
 			Expect(sandbox.Hostname()).To(Equal(hostname))
 			Expect(sandbox.PortMappings()).To(Equal(portMappings))
 			Expect(sandbox.HostNetwork()).To(Equal(hostNetwork))
+			Expect(sandbox.PodNetwork()).To(Equal(podNetwork))
 			Expect(sandbox.StopMutex()).NotTo(BeNil())
 			Expect(sandbox.Containers()).NotTo(BeNil())
 			Expect(sandbox.CreatedAt()).To(Equal(createdAt))

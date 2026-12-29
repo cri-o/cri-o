@@ -155,7 +155,7 @@ var _ = t.Describe("ContainerServer", func() {
 	})
 
 	t.Describe("LoadSandbox", func() {
-		It("should succeed", func() {
+		It("defaults to pod networking for legacy sandboxes", func() {
 			// Given
 			createDummyState()
 			mockDirs(testManifest)
@@ -166,6 +166,40 @@ var _ = t.Describe("ContainerServer", func() {
 			// Then
 			Expect(sb).NotTo(BeNil())
 			Expect(err).ToNot(HaveOccurred())
+			Expect(sb.PodNetwork()).To(Equal(types.PodNetwork_POD_NETWORK_DEFAULT))
+		})
+
+		DescribeTable("restores networking from the PodNetwork annotation",
+			func(expected types.PodNetwork) {
+				createDummyState()
+
+				manifest := bytes.Replace(
+					testManifest,
+					[]byte(`"annotations": {`),
+					[]byte(
+						`"annotations": {"io.kubernetes.cri-o.PodNetwork": "`+expected.String()+`",`,
+					),
+					1,
+				)
+				Expect(manifest).NotTo(Equal(testManifest))
+				mockDirs(manifest)
+
+				sb, err := sut.LoadSandbox(context.Background(), "id")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(sb.PodNetwork()).To(Equal(expected))
+			},
+			Entry("default", types.PodNetwork_POD_NETWORK_DEFAULT),
+			Entry("isolated", types.PodNetwork_POD_NETWORK_ISOLATED),
+		)
+
+		It("rejects an unknown PodNetwork annotation", func() {
+			manifest := bytes.Replace(testManifest, []byte(`"annotations": {`),
+				[]byte(`"annotations": {"io.kubernetes.cri-o.PodNetwork": "unknown",`), 1)
+			storeMock.EXPECT().FromContainerDirectory("id", "config.json").Return(manifest, nil)
+
+			sb, err := sut.LoadSandbox(context.Background(), "id")
+			Expect(sb).To(BeNil())
+			Expect(err).To(MatchError(`unknown pod network "unknown"`))
 		})
 
 		It("should succeed load infraContainer", func() {

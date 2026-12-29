@@ -12,6 +12,8 @@ import (
 // networkNotReadyReason is the reason reported when network is not ready.
 const networkNotReadyReason = "NetworkPluginNotReady"
 
+const podNetworkIsolationSupported = goruntime.GOOS == "linux"
+
 // Status returns the status of the runtime.
 func (s *Server) Status(
 	ctx context.Context,
@@ -44,6 +46,7 @@ func (s *Server) Status(
 			UserNamespacesHostNetwork: true,
 			MountOptions:              goruntime.GOOS == "linux",
 			CgroupMountMode:           s.cgroupMountModeSupported,
+			PodNetworkIsolated:        podNetworkIsolationSupported,
 			SeccompProfileOci: s.config.OCISeccompProfilesSupported() &&
 				s.securityProfiles.Available(),
 		},

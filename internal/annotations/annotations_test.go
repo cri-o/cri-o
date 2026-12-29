@@ -36,6 +36,7 @@ var _ = t.Describe("IsInternal", func() {
 		Entry("ContainerID", annotations.ContainerID),
 		Entry("MountPoint", annotations.MountPoint),
 		Entry("CNIResult", annotations.CNIResult),
+		Entry("PodNetwork", annotations.PodNetwork),
 		Entry("Volumes", annotations.Volumes),
 		Entry("SandboxID", annotations.SandboxID),
 		Entry("ContainerManager", annotations.ContainerManager),

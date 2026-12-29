@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -30,6 +31,12 @@ var _ = t.Describe("Status", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response).NotTo(BeNil())
 			Expect(len(response.GetStatus().GetConditions())).To(BeEquivalentTo(2))
+
+			if runtime.GOOS == "linux" {
+				Expect(response.GetFeatures().GetPodNetworkIsolated()).To(BeTrue())
+			} else {
+				Expect(response.GetFeatures().GetPodNetworkIsolated()).To(BeFalse())
+			}
 
 			for _, condition := range response.GetStatus().GetConditions() {
 				Expect(condition.GetStatus()).To(BeTrue())

@@ -549,7 +549,7 @@ func (s *Server) runPodSandbox(
 
 	securityContext, hostNetwork := s.prepareSecurityContext(sbox)
 
-	if !hostNetwork {
+	if !hostNetwork && sbox.Config().GetPodNetwork() != types.PodNetwork_POD_NETWORK_ISOLATED {
 		if err := s.waitForCNIPlugin(ctx, sboxName); err != nil {
 			return nil, err
 		}
@@ -580,6 +580,7 @@ func (s *Server) runPodSandbox(
 	}
 
 	sbox.SetUsernsMode(usernsMode)
+	sbox.SetPodNetwork(sbox.Config().GetPodNetwork())
 
 	idMappingsOptions, err := s.configureSandboxIDMappings(
 		usernsMode,
@@ -2173,6 +2174,9 @@ func (s *Server) finalizeSandboxSpec(
 	securityContext *types.LinuxSandboxSecurityContext,
 ) {
 	g.SetRootPath(mountPoint)
+
+	// Persist the validated mode after runtime handler defaults have been merged.
+	g.AddAnnotation(annotations.PodNetwork, sb.PodNetwork().String())
 
 	if os.Getenv(rootlessEnvName) != "" {
 		makeOCIConfigurationRootless(g)

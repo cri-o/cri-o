@@ -186,8 +186,9 @@ func main() {
 			Usage:   "storage driver",
 		},
 		&cli.StringSliceFlag{
-			Name:  "storage-opt",
-			Usage: "storage option",
+			Name:    "storage-opt",
+			Usage:   "storage option",
+			EnvVars: []string{"CONTAINER_STORAGE_OPT"},
 		},
 		&cli.StringFlag{
 			Name:  "signature-policy",

@@ -103,6 +103,9 @@ type Builder interface {
 	// SetHostNetwork sets the host network.
 	SetHostNetwork(bool)
 
+	// SetPodNetwork sets whether the sandbox is attached to the pod network.
+	SetPodNetwork(types.PodNetwork)
+
 	// SetUsernsMode sets the user namespace mode.
 	SetUsernsMode(string)
 
@@ -495,6 +498,11 @@ func (b *sandboxBuilder) SetPortMappings(portMappings []*hostport.PortMapping) {
 func (b *sandboxBuilder) SetHostNetwork(hostNetwork bool) {
 	b.validations.setValidation(validationSetHostNetwork)
 	b.sandboxRef.hostNetwork = hostNetwork
+}
+
+// SetPodNetwork sets whether the sandbox is attached to the pod network.
+func (b *sandboxBuilder) SetPodNetwork(podNetwork types.PodNetwork) {
+	b.sandboxRef.podNetwork = podNetwork
 }
 
 // SetUsernsMode sets the user namespace mode for the sidecar container.

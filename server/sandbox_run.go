@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -85,6 +86,29 @@ func (s *Server) RunPodSandbox(
 			"cgroup namespace options must not be set for sandbox, got %v",
 			cgroupnsOpts,
 		)
+	}
+
+	// pod_network only applies to pod network namespaces.
+	if namespaceOpts.GetNetwork() != types.NamespaceMode_POD {
+		req.Config.PodNetwork = types.PodNetwork_POD_NETWORK_DEFAULT
+	} else {
+		switch podNetwork := req.GetConfig().GetPodNetwork(); podNetwork {
+		case types.PodNetwork_POD_NETWORK_DEFAULT:
+		case types.PodNetwork_POD_NETWORK_ISOLATED:
+			if !podNetworkIsolationSupported {
+				return nil, errors.New("isolated pod networking is not supported on this platform")
+			}
+
+			for _, mapping := range req.GetConfig().GetPortMappings() {
+				if mapping.GetHostPort() > 0 {
+					return nil, errors.New(
+						"host port mappings are not supported with isolated pod networking",
+					)
+				}
+			}
+		default:
+			return nil, fmt.Errorf("unsupported pod network: %s", podNetwork)
+		}
 	}
 
 	// platform dependent call

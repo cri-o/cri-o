@@ -8,10 +8,26 @@ import (
 	"os"
 
 	"github.com/containernetworking/plugins/pkg/ns"
+	"github.com/vishvananda/netlink"
 
 	"github.com/cri-o/cri-o/internal/lib/sandbox"
 	"github.com/cri-o/cri-o/internal/log"
 )
+
+func (s *Server) enableLoopback(netnsPath string) error {
+	return ns.WithNetNSPath(netnsPath, func(_ ns.NetNS) error {
+		loopback, err := netlink.LinkByName("lo")
+		if err != nil {
+			return fmt.Errorf("find loopback interface: %w", err)
+		}
+
+		if err := netlink.LinkSetUp(loopback); err != nil {
+			return fmt.Errorf("set loopback interface up: %w", err)
+		}
+
+		return nil
+	})
+}
 
 // validateNetworkNamespace checks if the given path is a valid network namespace.
 func (s *Server) validateNetworkNamespace(netnsPath string) error {

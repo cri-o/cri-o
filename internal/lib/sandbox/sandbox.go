@@ -68,6 +68,7 @@ type Sandbox struct {
 	networkStopped    bool
 	privileged        bool
 	hostNetwork       bool
+	podNetwork        types.PodNetwork
 	usernsMode        string
 	containerEnvPath  string
 	podLinuxOverhead  *types.LinuxContainerResources
@@ -236,6 +237,11 @@ func (s *Sandbox) RuntimeHandler() string {
 // HostNetwork returns whether the sandbox runs in the host network namespace.
 func (s *Sandbox) HostNetwork() bool {
 	return s.hostNetwork
+}
+
+// PodNetwork returns whether the sandbox is attached to the pod network.
+func (s *Sandbox) PodNetwork() types.PodNetwork {
+	return s.podNetwork
 }
 
 // ResolvPath returns the resolv path for the sandbox.

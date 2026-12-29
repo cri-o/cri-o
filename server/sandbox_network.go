@@ -13,6 +13,7 @@ import (
 	cnicurrent "github.com/containernetworking/cni/pkg/types/100"
 	"github.com/cri-o/ocicni/pkg/ocicni"
 	"k8s.io/apimachinery/pkg/api/resource"
+	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 	utilnet "k8s.io/utils/net"
 
 	"github.com/cri-o/cri-o/internal/lib/sandbox"
@@ -49,6 +50,19 @@ func (s *Server) networkStart(
 	defer startCancel()
 
 	if sb.HostNetwork() {
+		return nil, nil, nil
+	}
+
+	if sb.PodNetwork() == types.PodNetwork_POD_NETWORK_ISOLATED {
+		if err := s.enableLoopback(sb.NetNsPath()); err != nil {
+			return nil, nil, fmt.Errorf(
+				"enable loopback for isolated pod sandbox %s(%s): %w",
+				sb.Name(),
+				sb.ID(),
+				err,
+			)
+		}
+
 		return nil, nil, nil
 	}
 
@@ -163,7 +177,7 @@ func (s *Server) getSandboxIPs(ctx context.Context, sb *sandbox.Sandbox) ([]stri
 	ctx, span := log.StartSpan(ctx)
 	defer span.End()
 
-	if sb.HostNetwork() {
+	if sb.HostNetwork() || sb.PodNetwork() == types.PodNetwork_POD_NETWORK_ISOLATED {
 		return nil, nil
 	}
 
@@ -208,6 +222,10 @@ func (s *Server) networkStop(ctx context.Context, sb *sandbox.Sandbox) error {
 
 	if sb.HostNetwork() || sb.NetworkStopped() {
 		return nil
+	}
+
+	if sb.PodNetwork() == types.PodNetwork_POD_NETWORK_ISOLATED {
+		return sb.SetNetworkStopped(ctx, true)
 	}
 	// give a network stop call 1 minutes, half of a StopPod request timeout limit
 	stopCtx, stopCancel := context.WithTimeout(ctx, 1*time.Minute)
@@ -434,15 +452,19 @@ func (s *Server) networkGC(ctx context.Context, validPods []*sandbox.Sandbox) er
 	defer span.End()
 
 	return s.config.CNIPluginGC(ctx, func() ([]*ocicni.PodNetwork, error) {
-		validPodNetworks := make([]*ocicni.PodNetwork, len(validPods))
+		validPodNetworks := make([]*ocicni.PodNetwork, 0, len(validPods))
 
 		for i := range validPods {
+			if validPods[i].PodNetwork() == types.PodNetwork_POD_NETWORK_ISOLATED {
+				continue
+			}
+
 			podNetwork, err := s.newPodNetwork(ctx, validPods[i])
 			if err != nil {
 				return nil, err
 			}
 
-			validPodNetworks[i] = &podNetwork
+			validPodNetworks = append(validPodNetworks, &podNetwork)
 		}
 
 		return validPodNetworks, nil
