@@ -168,6 +168,19 @@ EOF
 	# or cgroup memory.stat:mapped_file (cgroup v1)
 
 	# TODO: find a suitable command/script to use to increase the mapped file count in the cgroup
+
+	# assert the reclaim metrics are emitted. Their values depend on reclaim
+	# activity, so only assert the metrics are present.
+	metrics=$(crictl metricsp)
+	for metric in \
+		container_memory_file_dirty_bytes \
+		container_memory_file_writeback_bytes \
+		container_memory_pgscan_total \
+		container_memory_pgsteal_total \
+		container_memory_workingset_refault_anon_total \
+		container_memory_workingset_refault_file_total; do
+		echo "$metrics" | jq -e ".podMetrics[0].containerMetrics[0].metrics[] | select(.name == \"$metric\")"
+	done
 }
 
 @test "container memoryExtra metrics" {
