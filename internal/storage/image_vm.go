@@ -176,11 +176,14 @@ func (i *runtimePulledImageService) PullImage(
 	copyOptions := &libimage.CopyOptions{
 		OciDecryptConfig: options.OciDecryptConfig,
 		Progress:         options.Progress,
-		RemoveSignatures: true, // signature is not supported for OCI layout dest
 	}
 
 	// copy the SourceCtx options to keep per-request authentication credentials
+	// and the (possibly per-namespace) signature policy. Without a SourceCtx,
+	// the store falls back to the policy of the service's system context.
 	if options.SourceCtx != nil {
+		copyOptions.SignaturePolicyPath = options.SourceCtx.SignaturePolicyPath
+
 		if options.SourceCtx.AuthFilePath != "" {
 			copyOptions.AuthFilePath = options.SourceCtx.AuthFilePath
 		}
@@ -191,7 +194,7 @@ func (i *runtimePulledImageService) PullImage(
 		}
 	}
 
-	artifactManifestDigest, err := i.store.PullManifestOnly(ctx, srcRef, copyOptions)
+	artifactManifestDigest, ociConfig, err := i.store.PullManifestOnly(ctx, srcRef, copyOptions)
 	if err != nil {
 		return RegistryImageReference{}, fmt.Errorf("unable to pull OCI artifact: %w", err)
 	}
@@ -206,15 +209,14 @@ func (i *runtimePulledImageService) PullImage(
 
 	imageRef := references.RegistryImageReferenceFromRaw(canonicalRef)
 
-	entry, err := i.buildCachedImageRefs(
-		ctx,
+	// The config verified by the pull, not read by the tag again, which a
+	// concurrent pull of the same tag may move to another image.
+	entry := buildCachedImageRefs(
 		*artifactManifestDigest,
+		ociConfig,
 		imageName,
 		imageName.StringForOutOfProcessConsumptionOnly(),
 	)
-	if err != nil {
-		return RegistryImageReference{}, fmt.Errorf("unable to pull image or OCI artifact: %w", err)
-	}
 
 	i.knownImagesLock.Lock()
 	i.knownImages[imageRef] = *entry
@@ -223,8 +225,8 @@ func (i *runtimePulledImageService) PullImage(
 	return imageRef, nil
 }
 
-// buildCachedImageRefs constructs a cachedImageRefs for an artifact by fetching
-// its OCI config from the artifact store and building an ImageResult.
+// buildCachedImageRefs constructs a cachedImageRefs for an artifact from its
+// OCI config.
 //
 // pullRef is used as SomeNameOfThisImage — for a freshly pulled image this is
 // the original pull reference; when restoring from disk it is the tagged
@@ -233,17 +235,12 @@ func (i *runtimePulledImageService) PullImage(
 //
 // Note: the resulting ImageResult is intentionally incomplete because CRI-O
 // does not pull the image data itself for this runtime type.
-func (i *runtimePulledImageService) buildCachedImageRefs(
-	ctx context.Context,
+func buildCachedImageRefs(
 	artifactManifestDigest digest.Digest,
+	ociConfig *v1.Image,
 	pullRef RegistryImageReference,
 	originalNameStr string,
-) (*cachedImageRefs, error) {
-	ociConfig, err := i.store.PullConfig(ctx, pullRef.Raw().String())
-	if err != nil {
-		return nil, fmt.Errorf("pull config: %w", err)
-	}
-
+) *cachedImageRefs {
 	var repoTags []string
 	if tagged, ok := pullRef.Raw().(reference.NamedTagged); ok {
 		repoTags = append(repoTags, tagged.String())
@@ -262,7 +259,7 @@ func (i *runtimePulledImageService) buildCachedImageRefs(
 			OCIConfig:           ociConfig,
 		},
 		imageName: originalNameStr,
-	}, nil
+	}
 }
 
 // loadKnownImagesFromStore populates knownImages from artifacts already present
@@ -303,13 +300,15 @@ func (i *runtimePulledImageService) loadKnownImagesFromStore(ctx context.Context
 			pullRefStr = imageRef.StringForOutOfProcessConsumptionOnly()
 		}
 
-		entry, err := i.buildCachedImageRefs(ctx, artifact.Digest(), pullRef, pullRefStr)
+		ociConfig, err := i.store.PullConfig(ctx, pullRef.Raw().String())
 		if err != nil {
-			log.Warnf(ctx, "Skipping artifact %q: could not build cache entry: %v",
+			log.Warnf(ctx, "Skipping artifact %q: could not read config: %v",
 				artifact.Digest(), err)
 
 			continue
 		}
+
+		entry := buildCachedImageRefs(artifact.Digest(), ociConfig, pullRef, pullRefStr)
 
 		i.knownImagesLock.Lock()
 		i.knownImages[imageRef] = *entry
