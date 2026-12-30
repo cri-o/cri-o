@@ -67,16 +67,8 @@ func (s *Server) removePodSandbox(ctx context.Context, sb *sandbox.Sandbox) erro
 		}
 	}
 
-	// Cleanup network resources before deleting anything a DEL retry
-	// needs to find this sandbox again. Unlike StopPodSandbox, removal
-	// never defers past a failed DEL, and the infra container, its
-	// container ID index entry, the sandbox record and the pod ID
-	// index entry must all survive until DEL succeeds: deleting the
-	// infra index entry first made a later RemovePodSandbox fail with
-	// "no such id" in removeContainerInPod before it ever reached
-	// networkStop, so a plugin recovering on that attempt could no
-	// longer release the allocation. The kubelet retries
-	// RemovePodSandbox with backoff, and each retry issues DEL again.
+	// Retry DEL before removing the infra container or the index entries
+	// needed to find this sandbox on a subsequent Stop or Remove.
 	if err := s.networkStop(ctx, sb); err != nil {
 		return fmt.Errorf("stop pod network: %w", err)
 	}

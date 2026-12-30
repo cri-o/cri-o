@@ -38,23 +38,17 @@ func (s *Server) stopPodSandbox(ctx context.Context, sb *sandbox.Sandbox) error 
 		}
 	}
 
-	// Clean up sandbox networking and close its network namespace.
-	// A failed DEL must not skip stopping the containers: record the
-	// error, stop everything else, and decide at the end whether to
-	// report it or defer network cleanup. NetworkStopped stays false
-	// on failure, so every later Stop or Remove retries DEL, including
-	// an attempt after deferral once the plugin recovers.
+	// Stop the containers even when DEL fails. Keep the netns and report
+	// the error so a later Stop or Remove can retry the same teardown.
 	networkErr := s.networkStop(ctx, sb)
 
 	if sb.Stopped() {
-		if networkErr == nil {
-			if err := sb.RemoveManagedNamespaces(); err != nil {
-				return fmt.Errorf("unable to remove managed namespaces: %w", err)
-			}
+		if networkErr != nil {
+			return networkErr
 		}
 
-		if networkErr != nil && !s.networkCleanupDeferred(sb, networkErr) {
-			return networkErr
+		if err := sb.RemoveManagedNamespaces(); err != nil {
+			return fmt.Errorf("unable to remove managed namespaces: %w", err)
 		}
 
 		log.Infof(ctx, "Stopped pod sandbox (already stopped): %s", sb.ID())
@@ -143,20 +137,5 @@ func (s *Server) stopPodSandbox(ctx context.Context, sb *sandbox.Sandbox) error 
 		)
 	}
 
-	if networkErr != nil {
-		if !s.networkCleanupDeferred(sb, networkErr) {
-			return networkErr
-		}
-
-		log.Errorf(
-			ctx,
-			"Deferring network cleanup for pod sandbox %s(%s) after %d failed attempts; RemovePodSandbox will keep retrying DEL: %v",
-			sb.Name(),
-			sb.ID(),
-			sb.NetworkStopAttempts(),
-			networkErr,
-		)
-	}
-
-	return nil
+	return networkErr
 }

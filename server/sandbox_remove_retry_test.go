@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"time"
 
+	cnitypes "github.com/containernetworking/cni/pkg/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
@@ -180,31 +181,14 @@ var _ = t.Describe("PodSandboxRemoveNetworkRetry", func() {
 		})
 		sb.SetStopped(ctx, false)
 
-		// DEL fails on attempts 1-6 and succeeds on attempt 7:
-		// Stop x5 (deferred after the fifth), Remove x1, Remove x1.
+		// All five Stops and the first Remove must report the failed DEL.
 		delErr := errors.New("transient CNI DEL failure")
 
 		cniPluginMock.EXPECT().GetDefaultNetworkName().
 			Return("test-network").AnyTimes()
 		gomock.InOrder(
-			cniPluginMock.EXPECT().
-				TearDownPodWithContext(gomock.Any(), gomock.Any()).
-				Return(delErr),
-			cniPluginMock.EXPECT().
-				TearDownPodWithContext(gomock.Any(), gomock.Any()).
-				Return(delErr),
-			cniPluginMock.EXPECT().
-				TearDownPodWithContext(gomock.Any(), gomock.Any()).
-				Return(delErr),
-			cniPluginMock.EXPECT().
-				TearDownPodWithContext(gomock.Any(), gomock.Any()).
-				Return(delErr),
-			cniPluginMock.EXPECT().
-				TearDownPodWithContext(gomock.Any(), gomock.Any()).
-				Return(delErr),
-			cniPluginMock.EXPECT().
-				TearDownPodWithContext(gomock.Any(), gomock.Any()).
-				Return(delErr),
+			cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).
+				Return(delErr).Times(6),
 			cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).Return(nil),
 			// The infra container is deleted exactly once, and only
 			// after the seventh DEL succeeds.
@@ -215,23 +199,16 @@ var _ = t.Describe("PodSandboxRemoveNetworkRetry", func() {
 		stopReq := &types.StopPodSandboxRequest{PodSandboxId: sb.ID()}
 		removeReq := &types.RemovePodSandboxRequest{PodSandboxId: sb.ID()}
 
-		// Attempts 1-4: Stop reports the DEL failure.
-		for attempt := 1; attempt <= 4; attempt++ {
+		for attempt := 1; attempt <= 5; attempt++ {
 			_, err := sut.StopPodSandbox(ctx, stopReq)
-			Expect(err).To(HaveOccurred(), "stop attempt %d", attempt)
+			Expect(err).To(MatchError(delErr), "stop attempt %d", attempt)
 			Expect(sb.NetworkStopped()).To(BeFalse())
+			Expect(netns.removes).To(Equal(0))
 		}
-
-		// Attempt 5: Stop defers network cleanup without marking it done.
-		_, err := sut.StopPodSandbox(ctx, stopReq)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(sb.NetworkStopped()).To(BeFalse())
-		Expect(netns.removes).To(Equal(0),
-			"managed netns must survive every failed DEL")
 
 		// Attempt 6: Remove still fails on DEL, and everything a retry
 		// needs must survive: infra container ID index, pod ID index.
-		_, err = sut.RemovePodSandbox(ctx, removeReq)
+		_, err := sut.RemovePodSandbox(ctx, removeReq)
 		Expect(err).To(MatchError(ContainSubstring(delErr.Error())),
 			"sixth attempt must fail on DEL, not on a missing index entry")
 		Expect(sb.NetworkStopped()).To(BeFalse())
@@ -290,7 +267,7 @@ var _ = t.Describe("PodSandboxRemoveNetworkRetry", func() {
 			"managed netns is removed exactly once, after DEL succeeds")
 	})
 
-	It("stops containers and keeps the netns when the first DEL fails", func() {
+	DescribeTable("stops containers and keeps the netns when DEL fails", func(delErr error) {
 		if runtime.GOOS != "linux" {
 			Skip("valid netns fixture uses /proc/self/ns/net")
 		}
@@ -323,8 +300,6 @@ var _ = t.Describe("PodSandboxRemoveNetworkRetry", func() {
 		// The very first DEL fails. Container stopping must not be
 		// skipped because of it: regular container first, then
 		// infra, each with its storage stop in post-stop cleanup.
-		delErr := errors.New("transient CNI DEL failure")
-
 		cniPluginMock.EXPECT().GetDefaultNetworkName().
 			Return("test-network").AnyTimes()
 
@@ -351,14 +326,13 @@ var _ = t.Describe("PodSandboxRemoveNetworkRetry", func() {
 			runtimeServerMock.EXPECT().
 				StopContainer(gomock.Any(), testContainer.ID()).
 				Return(nil),
+			cniPluginMock.EXPECT().TearDownPodWithContext(gomock.Any(), gomock.Any()).
+				Return(delErr),
 		)
 
-		// Attempt 1 is below the deferral bound, so Stop still
-		// reports the DEL failure to the kubelet for retry.
-		_, err := sut.StopPodSandbox(ctx,
-			&types.StopPodSandboxRequest{PodSandboxId: sb.ID()})
-		Expect(err).To(MatchError(ContainSubstring(delErr.Error())),
-			"first attempt must report the DEL failure, not defer it")
+		req := &types.StopPodSandboxRequest{PodSandboxId: sb.ID()}
+		_, err := sut.StopPodSandbox(ctx, req)
+		Expect(err).To(MatchError(delErr))
 
 		// But the containers and the sandbox are stopped, the
 		// network is not marked stopped, and the netns a DEL retry
@@ -375,5 +349,17 @@ var _ = t.Describe("PodSandboxRemoveNetworkRetry", func() {
 		_, err = os.Stat(netnsPath)
 		Expect(err).ToNot(HaveOccurred(),
 			"netns path must still exist after a failed first DEL")
-	})
+
+		// A second Stop must retry DEL even though the containers have stopped.
+		_, err = sut.StopPodSandbox(ctx, req)
+		Expect(err).To(MatchError(delErr))
+		Expect(sb.NetworkStopped()).To(BeFalse())
+		Expect(sb.NetNsPath()).To(Equal(netnsPath))
+	},
+		Entry("transient error", errors.New("transient CNI DEL failure")),
+		Entry("invalid configuration", &cnitypes.Error{
+			Code: cnitypes.ErrInvalidNetworkConfig,
+			Msg:  "invalid network config",
+		}),
+	)
 })

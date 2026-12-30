@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -17,27 +16,43 @@ import (
 
 	"github.com/cri-o/cri-o/internal/lib/sandbox"
 	"github.com/cri-o/cri-o/internal/log"
+	"github.com/cri-o/cri-o/internal/resourcestore"
 	"github.com/cri-o/cri-o/server/metrics"
 )
 
-const (
-	// maxNetworkStopAttempts bounds how many consecutive failed DEL
-	// attempts StopPodSandbox reports as an error before deferring
-	// network cleanup. Deferral never marks the network stopped:
-	// RemovePodSandbox and any later Stop keep issuing DEL, so a
-	// plugin that recovers on the next attempt still releases the
-	// allocation.
-	maxNetworkStopAttempts = 5
-)
-
-// networkStart sets up the sandbox's network and returns the pod IP on success
-// or an error.
+// networkStart registers rollback before attempting ADD. Even a failed ADD
+// can leave a partial allocation, so its DEL must precede namespace removal.
 func (s *Server) networkStart(
 	ctx context.Context,
 	sb *sandbox.Sandbox,
+	cleaner *resourcestore.ResourceCleaner,
+	removeNamespaces func() error,
 ) (podIPs []string, result cnitypes.Result, retErr error) {
 	ctx, span := log.StartSpan(ctx)
 	defer span.End()
+
+	attempted := false
+
+	cleaner.Add(ctx, "runSandbox: cleaning up network and namespaces for "+sb.ID(), func() error {
+		if !attempted {
+			return removeNamespaces()
+		}
+
+		// The request can already be cancelled. Try once synchronously, then
+		// hand off only the network work so the cleaner can release the name.
+		task := &pendingNetworkCleanup{sb: sb, removeNamespaces: removeNamespaces}
+		if err := s.cleanupNetwork(context.Background(), task); err != nil {
+			log.Warnf(
+				ctx,
+				"Retrying network cleanup for sandbox %s in the background: %v",
+				sb.ID(),
+				err,
+			)
+			s.enqueueNetworkCleanup(task)
+		}
+
+		return nil
+	})
 
 	overallStart := time.Now()
 	// Give a network Start call a full 5 minutes, independent of the context of the request.
@@ -76,20 +91,9 @@ func (s *Server) networkStart(
 		return nil, nil, err
 	}
 
-	// Ensure network resources are cleaned up if the plugin succeeded
-	// but an error happened between plugin success and the end of networkStart()
-	defer func() {
-		if retErr != nil {
-			log.Infof(ctx, "NetworkStart: stopping network for sandbox %s", sb.ID())
-			// use a new context to prevent an expired context from preventing a stop
-			if err2 := s.networkStop(context.Background(), sb); err2 != nil {
-				log.Errorf(ctx, "Error stopping network on cleanup: %v", err2)
-			}
-		}
-	}()
-
 	podSetUpStart := time.Now()
 
+	attempted = true
 	_, err = s.config.CNIPlugin().SetUpPodWithContext(startCtx, podNetwork)
 	if err != nil {
 		return nil, nil, fmt.Errorf(
@@ -317,11 +321,8 @@ func (s *Server) networkStop(ctx context.Context, sb *sandbox.Sandbox) error {
 				sb.ID(),
 			)
 		}
-		// Preserve all retry state: NetworkStopped stays false, the
-		// netns and the CNI result files are kept, and the attempt is
-		// only counted so StopPodSandbox can eventually defer cleanup
-		// without giving up on it.
-		s.recordNetworkStopAttempt(sb)
+
+		// Keep the netns and cached CNI result for a later DEL.
 		return fmt.Errorf(
 			"network teardown failed for pod sandbox %s(%s): %w",
 			sb.Name(),
@@ -331,54 +332,6 @@ func (s *Server) networkStop(ctx context.Context, sb *sandbox.Sandbox) error {
 	}
 
 	return sb.SetNetworkStopped(ctx, true)
-}
-
-// recordNetworkStopAttempt counts one failed DEL attempt and returns
-// the consecutive failure count.
-func (s *Server) recordNetworkStopAttempt(sb *sandbox.Sandbox) int {
-	return sb.RecordNetworkStopAttempt()
-}
-
-// isPermanentCNIDeleteError reports whether DEL failed for a reason
-// that cannot clear until an operator fixes the CNI configuration.
-// It only accelerates deferral in StopPodSandbox; it never marks the
-// network stopped, and RemovePodSandbox keeps retrying DEL, so fixing
-// the configuration still releases the allocation on a later attempt.
-// Untyped errors are treated as transient because ocicni does not
-// preserve a typed cause for delegate failures.
-func isPermanentCNIDeleteError(err error) bool {
-	var cniErr *cnitypes.Error
-	if !errors.As(err, &cniErr) {
-		return false
-	}
-
-	switch cniErr.Code {
-	case cnitypes.ErrIncompatibleCNIVersion,
-		cnitypes.ErrUnsupportedField,
-		cnitypes.ErrInvalidEnvironmentVariables,
-		cnitypes.ErrDecodingFailure,
-		cnitypes.ErrInvalidNetworkConfig:
-		return true
-	default:
-		return false
-	}
-}
-
-// networkCleanupDeferred reports whether StopPodSandbox may stop
-// blocking on a failed DEL. The sandbox containers are already
-// stopped at that point; network cleanup ownership passes to the
-// kubelet's RemovePodSandbox retries, which keep issuing DEL
-// because NetworkStopped is still false. After a CRI-O restart a
-// successfully restored sandbox likewise waits for the kubelet's
-// next Stop or Remove: startup only proactively retries DEL for
-// deletedPods whose restore failed, and networkGC skips known pods.
-func (s *Server) networkCleanupDeferred(sb *sandbox.Sandbox, err error) bool {
-	if err == nil {
-		return false
-	}
-
-	return sb.NetworkStopAttempts() >= maxNetworkStopAttempts ||
-		isPermanentCNIDeleteError(err)
 }
 
 func (s *Server) newPodNetwork(

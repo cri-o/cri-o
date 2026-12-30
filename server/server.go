@@ -90,6 +90,8 @@ type Server struct {
 
 	resourceStore *resourcestore.ResourceStore
 
+	networkCleanup networkCleanupQueue
+
 	seccompNotifierChan chan seccomp.Notification
 	seccompNotifiers    sync.Map
 
@@ -342,28 +344,11 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 		)
 	}
 
-	// Cleanup the deletedPods in the networking plugin
-	wipeResourceCleaner := resourcestore.NewResourceCleaner()
-
+	// These sandboxes cannot be looked up by Stop or Remove. Give each
+	// its own retries so a broken network does not starve the other pods.
 	for _, sb := range deletedPods {
-		cleanupFunc := func() error {
-			err := s.networkStop(context.Background(), sb)
-			if err == nil {
-				log.Infof(ctx, "Successfully cleaned up network for pod %s", sb.ID())
-			}
-
-			return err
-		}
-		wipeResourceCleaner.Add(ctx, "cleanup sandbox network", cleanupFunc)
+		s.enqueueNetworkCleanup(&pendingNetworkCleanup{sb: sb})
 	}
-
-	// If any failed to be deleted, the networking plugin is likely not ready.
-	// The cleanup should be retried until it succeeds.
-	go func() {
-		if err := wipeResourceCleaner.Cleanup(); err != nil {
-			log.Errorf(ctx, "Cleanup during server startup failed: %v", err)
-		}
-	}()
 
 	// Restore sandbox IPs
 	for _, sb := range s.ListSandboxes() {
@@ -411,6 +396,7 @@ func (s *Server) deleteOrphanedImageVolumes(ctx context.Context, imageVolumes ma
 
 // Shutdown attempts to shut down the server's storage cleanly.
 func (s *Server) Shutdown(ctx context.Context) error {
+	s.stopNetworkCleanup()
 	s.config.CNIManagerShutdown()
 	s.resourceStore.Close()
 
@@ -477,7 +463,7 @@ func getIDMappings(config *libconfig.Config) (*idtools.IDMappings, error) {
 func New(
 	ctx context.Context,
 	configIface libconfig.Iface,
-) (*Server, error) {
+) (_ *Server, retErr error) {
 	if configIface == nil || configIface.GetData() == nil {
 		return nil, errors.New("provided configuration interface or its data is nil")
 	}
@@ -613,6 +599,13 @@ func New(
 	if err := unix.Dup2(int(devNullFile.Fd()), int(os.Stdin.Fd())); err != nil {
 		return nil, fmt.Errorf("close stdin: %w", err)
 	}
+
+	// Restore can start network cleanup before the server is fully initialized.
+	defer func() {
+		if retErr != nil {
+			s.stopNetworkCleanup()
+		}
+	}()
 
 	deletedImages := s.restore(ctx)
 	s.wipeIfAppropriate(ctx, deletedImages)
