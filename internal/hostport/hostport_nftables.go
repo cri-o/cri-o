@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
 
 	"sigs.k8s.io/knftables"
 )
@@ -43,7 +42,7 @@ const (
 type hostportManagerNFTables struct {
 	nft    knftables.Interface
 	family knftables.Family
-	mu     sync.Mutex
+	mu     operationLock
 }
 
 // newHostportManagerNFTables creates a new nftables HostPortManager.
@@ -64,8 +63,10 @@ func (hm *hostportManagerNFTables) Add(
 	hostportMappings []*PortMapping,
 ) (err error) {
 	// Ensure atomicity for nftables operations
-	hm.mu.Lock()
-	defer hm.mu.Unlock()
+	if err := hm.mu.lock(context.Background()); err != nil {
+		return err
+	}
+	defer hm.mu.unlock()
 
 	tx := hm.nft.NewTransaction()
 	ensureHostPortsTable(tx, hm.family)
@@ -122,25 +123,31 @@ func (hm *hostportManagerNFTables) Add(
 	return nil
 }
 
-func (hm *hostportManagerNFTables) Remove(id string, hostportMappings []*PortMapping) (err error) {
+func (hm *hostportManagerNFTables) Remove(
+	ctx context.Context,
+	id string,
+	hostportMappings []*PortMapping,
+) (err error) {
 	// Ensure atomicity for nftables operations
-	hm.mu.Lock()
-	defer hm.mu.Unlock()
+	if err := hm.mu.lock(ctx); err != nil {
+		return err
+	}
+	defer hm.mu.unlock()
 
 	comment := hashSandboxID(id)
 
 	// Fetch the existing map/set elements.
-	existingHostPorts, err := hm.nft.ListElements(context.TODO(), "map", hostPortsMap)
+	existingHostPorts, err := hm.nft.ListElements(ctx, "map", hostPortsMap)
 	if err != nil && !knftables.IsNotFound(err) {
 		return fmt.Errorf("could not list existing hostports: %w", err)
 	}
 
-	existingHostIPPorts, err := hm.nft.ListElements(context.TODO(), "map", hostIPPortsMap)
+	existingHostIPPorts, err := hm.nft.ListElements(ctx, "map", hostIPPortsMap)
 	if err != nil && !knftables.IsNotFound(err) {
 		return fmt.Errorf("could not list existing hostports: %w", err)
 	}
 
-	existingHairpins, err := hm.nft.ListElements(context.TODO(), "set", hairpinSet)
+	existingHairpins, err := hm.nft.ListElements(ctx, "set", hairpinSet)
 	if err != nil && !knftables.IsNotFound(err) {
 		return fmt.Errorf("could not list existing hostports: %w", err)
 	}
@@ -170,7 +177,7 @@ func (hm *hostportManagerNFTables) Remove(id string, hostportMappings []*PortMap
 		return nil
 	}
 
-	err = hm.nft.Run(context.TODO(), tx)
+	err = hm.nft.Run(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("failed to clean up nftables hostport maps: %w", err)
 	}

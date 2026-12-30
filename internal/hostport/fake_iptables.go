@@ -18,6 +18,7 @@ package hostport
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -329,7 +330,11 @@ func saveChain(chain *fakeChain, data *bytes.Buffer) {
 	}
 }
 
-func (f *fakeIPTables) SaveInto(tableName utiliptables.Table, buffer *bytes.Buffer) error {
+func (f *fakeIPTables) SaveInto(
+	_ context.Context,
+	tableName utiliptables.Table,
+	buffer *bytes.Buffer,
+) error {
 	table, err := f.getTable(tableName)
 	if err != nil {
 		return err
@@ -460,6 +465,7 @@ func (f *fakeIPTables) Restore(
 }
 
 func (f *fakeIPTables) RestoreAll(
+	_ context.Context,
 	data []byte,
 	flush utiliptables.FlushFlag,
 	counters utiliptables.RestoreCountersFlag,

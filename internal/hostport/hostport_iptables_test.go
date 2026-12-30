@@ -18,6 +18,7 @@ package hostport
 
 import (
 	"bytes"
+	"context"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -91,7 +92,7 @@ var expectedIPTablesRulesV6 = []string{
 
 func checkIPTablesRules(ipt utiliptables.Interface, expectedRules []string) {
 	raw := bytes.NewBuffer(nil)
-	err := ipt.SaveInto(utiliptables.TableNAT, raw)
+	err := ipt.SaveInto(context.Background(), utiliptables.TableNAT, raw)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 
 	expected := sets.New(expectedRules...)
@@ -199,7 +200,7 @@ var _ = t.Describe("hostPortManagerIPTables", func() {
 
 		// Remove all added hostports
 		for _, tc := range testCasesV4 {
-			err := manager.Remove(tc.id, tc.portMappings)
+			err := manager.Remove(context.Background(), tc.id, tc.portMappings)
 			Expect(err).NotTo(HaveOccurred())
 		}
 
@@ -225,7 +226,7 @@ var _ = t.Describe("hostPortManagerIPTables", func() {
 
 		// Remove all added hostports
 		for _, tc := range testCasesV6 {
-			err := manager.Remove(tc.id, tc.portMappings)
+			err := manager.Remove(context.Background(), tc.id, tc.portMappings)
 			Expect(err).NotTo(HaveOccurred())
 		}
 

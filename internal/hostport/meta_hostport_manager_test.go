@@ -3,6 +3,8 @@
 package hostport
 
 import (
+	"context"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	v1 "k8s.io/api/core/v1"
@@ -50,7 +52,7 @@ var _ = t.Describe("MetaHostportManager", func() {
 
 		// Remove all added hostports
 		for _, tc := range metaTestCases {
-			err := manager.Remove(tc.id, tc.portMappings)
+			err := manager.Remove(context.Background(), tc.id, tc.portMappings)
 			Expect(err).NotTo(HaveOccurred())
 		}
 
@@ -81,7 +83,7 @@ var _ = t.Describe("MetaHostportManager", func() {
 
 		// Remove all added hostports
 		for _, tc := range metaTestCases {
-			err := manager.Remove(tc.id, tc.portMappings)
+			err := manager.Remove(context.Background(), tc.id, tc.portMappings)
 			Expect(err).NotTo(HaveOccurred())
 		}
 
@@ -119,7 +121,7 @@ var _ = t.Describe("MetaHostportManager", func() {
 
 		// Remove all added hostports
 		for _, tc := range metaTestCases {
-			err := manager.Remove(tc.id, tc.portMappings)
+			err := manager.Remove(context.Background(), tc.id, tc.portMappings)
 			Expect(err).NotTo(HaveOccurred())
 		}
 
@@ -219,12 +221,12 @@ var _ = t.Describe("MetaHostportManager", func() {
 
 		// Remove all added hostports
 		for _, tc := range legacyIPTablesTestCases {
-			err := manager.Remove(tc.id, tc.portMappings)
+			err := manager.Remove(context.Background(), tc.id, tc.portMappings)
 			Expect(err).NotTo(HaveOccurred())
 		}
 
 		for _, tc := range metaTestCases {
-			err := manager.Remove(tc.id, tc.portMappings)
+			err := manager.Remove(context.Background(), tc.id, tc.portMappings)
 			Expect(err).NotTo(HaveOccurred())
 		}
 
@@ -264,7 +266,7 @@ var _ = t.Describe("MetaHostportManager", func() {
 
 		// Remove all added hostports
 		for _, tc := range metaTestCases {
-			err := manager.Remove(tc.id, tc.portMappings)
+			err := manager.Remove(context.Background(), tc.id, tc.portMappings)
 			// Remove is IP-family agnostic and should just ignore the missing
 			// IPv6 HostPortManagers.
 			Expect(err).NotTo(HaveOccurred())

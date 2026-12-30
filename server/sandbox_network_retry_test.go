@@ -78,6 +78,8 @@ func newNetworkStopTestServer(t *testing.T, pluginMock *ocicnitypesmock.MockCNIP
 	// DefaultConfig initializes process-wide cgroup and RDT state.
 	// These parallel tests only need a per-server CNI plugin.
 	s := &Server{hostportManager: hostport.NewNoopHostportManager()}
+	s.config.RunRoot = t.TempDir()
+	s.config.NamespacesDir = t.TempDir()
 
 	if err := s.config.SetCNIPlugin(pluginMock); err != nil {
 		t.Fatalf("SetCNIPlugin: %v", err)

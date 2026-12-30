@@ -14,6 +14,7 @@ import (
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 	utilnet "k8s.io/utils/net"
 
+	"github.com/cri-o/cri-o/internal/hostport"
 	"github.com/cri-o/cri-o/internal/lib/sandbox"
 	"github.com/cri-o/cri-o/internal/log"
 	"github.com/cri-o/cri-o/internal/resourcestore"
@@ -31,16 +32,15 @@ func (s *Server) networkStart(
 	ctx, span := log.StartSpan(ctx)
 	defer span.End()
 
-	attempted := false
+	var task *pendingNetworkCleanup
 
 	cleaner.Add(ctx, "runSandbox: cleaning up network and namespaces for "+sb.ID(), func() error {
-		if !attempted {
+		if task == nil {
 			return removeNamespaces()
 		}
 
 		// The request can already be cancelled. Try once synchronously, then
 		// hand off only the network work so the cleaner can release the name.
-		task := &pendingNetworkCleanup{sb: sb, removeNamespaces: removeNamespaces}
 		if err := s.cleanupNetwork(context.Background(), task); err != nil {
 			log.Warnf(
 				ctx,
@@ -48,6 +48,12 @@ func (s *Server) networkStart(
 				sb.ID(),
 				err,
 			)
+			// The next callbacks may delete the only on-disk sandbox state.
+			// Do not release it until a new daemon can resume this task.
+			if err := s.saveNetworkCleanup(task); err != nil {
+				return fmt.Errorf("persist rollback for sandbox %s: %w", sb.ID(), err)
+			}
+
 			s.enqueueNetworkCleanup(task)
 		}
 
@@ -93,7 +99,7 @@ func (s *Server) networkStart(
 
 	podSetUpStart := time.Now()
 
-	attempted = true
+	task = newPendingNetworkCleanup(sb, &podNetwork, removeNamespaces)
 	_, err = s.config.CNIPlugin().SetUpPodWithContext(startCtx, podNetwork)
 	if err != nil {
 		return nil, nil, fmt.Errorf(
@@ -236,15 +242,6 @@ func (s *Server) networkStop(ctx context.Context, sb *sandbox.Sandbox) error {
 	if sb.PodNetwork() == types.PodNetwork_POD_NETWORK_ISOLATED {
 		return sb.SetNetworkStopped(ctx, true)
 	}
-	// give a network stop call 1 minutes, half of a StopPod request timeout limit
-	stopCtx, stopCancel := context.WithTimeout(ctx, 1*time.Minute)
-	defer stopCancel()
-
-	// portMapping removal does not need the IP address
-	if err := s.hostportManager.Remove(sb.ID(), sb.PortMappings()); err != nil {
-		log.Warnf(ctx, "Failed to remove hostport for pod sandbox %s(%s): %v",
-			sb.Name(), sb.ID(), err)
-	}
 
 	podNetwork, err := s.newPodNetwork(ctx, sb)
 	if err != nil {
@@ -303,35 +300,42 @@ func (s *Server) networkStop(ctx context.Context, sb *sandbox.Sandbox) error {
 		}
 	}
 
-	// Always attempt CNI teardown to prevent IP leaks, even if netns is invalid.
-	if err := s.config.CNIPlugin().TearDownPodWithContext(stopCtx, podNetwork); err != nil {
-		log.Warnf(
-			ctx,
-			"Failed to destroy network for pod sandbox %s(%s): %v",
-			sb.Name(),
-			sb.ID(),
-			err,
-		)
-
+	if err := s.tearDownPodNetwork(ctx, &podNetwork, sb.PortMappings()); err != nil {
 		if !netnsValid {
-			log.Debugf(
-				ctx,
-				"Network namespace was missing or invalid for pod sandbox %s(%s)",
-				sb.Name(),
-				sb.ID(),
-			)
+			log.Debugf(ctx, "Network namespace was missing or invalid for sandbox %s", sb.ID())
 		}
 
-		// Keep the netns and cached CNI result for a later DEL.
+		return err
+	}
+
+	return sb.SetNetworkStopped(ctx, true)
+}
+
+// Use the same deadline for hostport cleanup and DEL, including during replay.
+func (s *Server) tearDownPodNetwork(
+	ctx context.Context, pod *ocicni.PodNetwork, ports []*hostport.PortMapping,
+) error {
+	stopCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+
+	if err := s.hostportManager.Remove(stopCtx, pod.ID, ports); err != nil {
+		log.Warnf(ctx, "Failed to remove hostport for sandbox %s: %v", pod.ID, err)
+	}
+
+	if err := stopCtx.Err(); err != nil {
+		return err
+	}
+
+	if err := s.config.CNIPlugin().TearDownPodWithContext(stopCtx, *pod); err != nil {
 		return fmt.Errorf(
 			"network teardown failed for pod sandbox %s(%s): %w",
-			sb.Name(),
-			sb.ID(),
+			pod.Name,
+			pod.ID,
 			err,
 		)
 	}
 
-	return sb.SetNetworkStopped(ctx, true)
+	return nil
 }
 
 func (s *Server) newPodNetwork(
@@ -402,12 +406,26 @@ func (s *Server) newPodNetwork(
 
 // networkGC cleans up any resources concerned with stale pods (pods not
 // included in validPods).
-func (s *Server) networkGC(ctx context.Context, validPods []*sandbox.Sandbox) error {
+func (s *Server) networkGC(
+	ctx context.Context, validPods []*sandbox.Sandbox, pending map[string]*pendingNetworkCleanup,
+) error {
 	_, span := log.StartSpan(ctx)
 	defer span.End()
 
+	// CNI GC can be deferred until the plugin is ready. Retain only the
+	// network inputs, not the worker, sandbox or rollback closures.
+	networks := make([]ocicni.PodNetwork, 0, len(pending))
+	for _, task := range pending {
+		if !task.DELComplete {
+			networks = append(networks, task.Pod)
+		}
+	}
+
 	return s.config.CNIPluginGC(ctx, func() ([]*ocicni.PodNetwork, error) {
-		validPodNetworks := make([]*ocicni.PodNetwork, 0, len(validPods))
+		validPodNetworks := make([]*ocicni.PodNetwork, 0, len(validPods)+len(networks))
+		for _, pod := range networks {
+			validPodNetworks = append(validPodNetworks, &pod)
+		}
 
 		for i := range validPods {
 			if validPods[i].PodNetwork() == types.PodNetwork_POD_NETWORK_ISOLATED {

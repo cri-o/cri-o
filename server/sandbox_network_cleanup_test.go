@@ -11,6 +11,7 @@ import (
 	"go.uber.org/mock/gomock"
 	"k8s.io/client-go/util/workqueue"
 
+	"github.com/cri-o/cri-o/internal/hostport"
 	"github.com/cri-o/cri-o/internal/resourcestore"
 	ocicnitypesmock "github.com/cri-o/cri-o/test/mocks/ocicni"
 )
@@ -119,13 +120,26 @@ func TestRollbackNetworkCleanup(t *testing.T) {
 	}
 }
 
+func testNetworkCleanup(t *testing.T, s *Server, id string) *pendingNetworkCleanup {
+	t.Helper()
+
+	sb := networkStopTestSandboxWithID(t, id)
+
+	pod, err := s.newPodNetwork(t.Context(), sb)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return newPendingNetworkCleanup(sb, &pod, nil)
+}
+
 func TestNetworkCleanupRetriesIndependently(t *testing.T) {
 	t.Parallel()
 
 	plugin := ocicnitypesmock.NewMockCNIPlugin(gomock.NewController(t))
 	s := newNetworkStopTestServer(t, plugin)
-	a := &pendingNetworkCleanup{sb: networkStopTestSandboxWithID(t, "old")}
-	b := &pendingNetworkCleanup{sb: networkStopTestSandboxWithID(t, "other")}
+	a := testNetworkCleanup(t, s, "old")
+	b := testNetworkCleanup(t, s, "other")
 
 	// The same pod name can be reused. Only the original ID should retry.
 	const failures = 21
@@ -200,7 +214,7 @@ func TestNetworkCleanupShutdown(t *testing.T) {
 			return ctx.Err()
 		})
 
-	task := &pendingNetworkCleanup{sb: newNetworkStopTestSandbox(t)}
+	task := testNetworkCleanup(t, s, "shutdown")
 	s.enqueueNetworkCleanup(task)
 
 	select {
@@ -213,5 +227,61 @@ func TestNetworkCleanupShutdown(t *testing.T) {
 
 	if task.sb.NetworkStopped() {
 		t.Fatal("shutdown must not mark an interrupted DEL successful")
+	}
+}
+
+type waitingHostport struct {
+	hostport.HostPortManager
+
+	started chan context.Context
+}
+
+func (h *waitingHostport) Remove(ctx context.Context, _ string, _ []*hostport.PortMapping) error {
+	h.started <- ctx
+
+	<-ctx.Done()
+
+	return ctx.Err()
+}
+
+func TestNetworkCleanupShutdownDuringHostport(t *testing.T) {
+	t.Parallel()
+
+	plugin := ocicnitypesmock.NewMockCNIPlugin(gomock.NewController(t))
+	s := newNetworkStopTestServer(t, plugin)
+	ports := &waitingHostport{started: make(chan context.Context, 1)}
+	s.hostportManager = ports
+	task := testNetworkCleanup(t, s, "pending-hostport")
+
+	if err := s.saveNetworkCleanup(task); err != nil {
+		t.Fatal(err)
+	}
+
+	s.enqueueNetworkCleanup(task)
+
+	select {
+	case ctx := <-ports.started:
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > time.Minute {
+			t.Error("hostport cleanup is not covered by the network stop deadline")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("hostport cleanup did not start")
+	}
+
+	done := make(chan struct{})
+
+	go func() {
+		s.stopNetworkCleanup()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown did not cancel hostport cleanup")
+	}
+
+	if task.sb.NetworkStopped() || s.loadNetworkCleanups(t.Context())[task.Pod.ID] == nil {
+		t.Fatal("shutdown lost a pending DEL")
 	}
 }

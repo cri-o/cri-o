@@ -180,7 +180,7 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 	podContainers := map[string]*storage.RuntimeContainerMetadata{}
 	imageVolumes := map[string]string{}
 	names := map[string][]string{}
-	deletedPods := map[string]*sandbox.Sandbox{}
+	pending := s.loadNetworkCleanups(ctx)
 
 	for i := range containers {
 		// use the default runtime service here, as ContainerMetadata is not
@@ -250,23 +250,29 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 	knownPods := []*sandbox.Sandbox{}
 
 	for sbID := range pods {
-		sb, err := s.LoadSandbox(ctx, sbID)
-		// If we were able to restore a sandbox, add the pod id to the list of deletedPods, to be able to call CNI DEL
-		// on the sandbox network. Otherwise, exclude pods for which we weren't able to restore a sandbox from the
-		// knownPods list so that any potential stale resource associated to them is cleaned up in the network plugin GC
-		if sb != nil {
-			knownPods = append(knownPods, sb)
+		// A crash can leave both the rollback record and sandbox storage.
+		// Never restore a sandbox whose teardown has already been committed.
+		if pending[sbID] == nil {
+			sb, err := s.LoadSandbox(ctx, sbID)
+			if err == nil {
+				knownPods = append(knownPods, sb)
 
-			if err != nil {
-				deletedPods[sbID] = sb
+				continue
+			}
+
+			log.Warnf(ctx, "Could not restore sandbox %s: %v", sbID, err)
+
+			if sb != nil {
+				if err := s.recordFailedRestore(ctx, sb, pending); err != nil {
+					// Leave storage intact for recovery on the next start.
+					log.Errorf(ctx, "Cannot record network cleanup for %s: %v", sbID, err)
+
+					knownPods = append(knownPods, sb)
+
+					continue
+				}
 			}
 		}
-
-		if err == nil {
-			continue
-		}
-
-		log.Warnf(ctx, "Could not restore sandbox %s: %v", sbID, err)
 
 		for _, n := range names[sbID] {
 			if err := s.ContainerServer.Store().
@@ -335,7 +341,7 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 
 	// Cleanup any potential stale network resources not associated to any
 	// pod known to us using CNI GC
-	err = s.networkGC(context.Background(), knownPods)
+	err = s.networkGC(context.Background(), knownPods, pending)
 	if err != nil {
 		log.Errorf(
 			ctx,
@@ -346,8 +352,8 @@ func (s *Server) restore(ctx context.Context) []storage.StorageImageID {
 
 	// These sandboxes cannot be looked up by Stop or Remove. Give each
 	// its own retries so a broken network does not starve the other pods.
-	for _, sb := range deletedPods {
-		s.enqueueNetworkCleanup(&pendingNetworkCleanup{sb: sb})
+	for _, task := range pending {
+		s.enqueueNetworkCleanup(task)
 	}
 
 	// Restore sandbox IPs

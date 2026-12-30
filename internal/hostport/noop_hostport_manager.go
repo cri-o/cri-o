@@ -1,6 +1,8 @@
 package hostport
 
 import (
+	"context"
+
 	"github.com/sirupsen/logrus"
 )
 
@@ -20,7 +22,7 @@ func (mh *noopHostportManager) Add(id, name, podIP string, hostportMappings []*P
 	return nil
 }
 
-func (mh *noopHostportManager) Remove(id string, hostportMappings []*PortMapping) error {
+func (mh *noopHostportManager) Remove(context.Context, string, []*PortMapping) error {
 	logrus.Debug("HostPort Mapping is Disabled in CRI-O")
 
 	return nil

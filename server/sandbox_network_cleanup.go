@@ -2,29 +2,84 @@ package server
 
 import (
 	"context"
+	"errors"
+	"os"
 	"sync"
 	"time"
 
+	"github.com/cri-o/ocicni/pkg/ocicni"
 	"k8s.io/client-go/util/workqueue"
 
+	"github.com/cri-o/cri-o/internal/config/nsmgr"
+	"github.com/cri-o/cri-o/internal/hostport"
 	"github.com/cri-o/cri-o/internal/lib/sandbox"
 	"github.com/cri-o/cri-o/internal/log"
 )
 
-// Keep the original sandbox, not a name lookup: a replacement pod may
-// already have claimed the same name by the time the plugin recovers.
+// Only the exported fields are persisted. Keep the original ADD inputs,
+// even if a replacement later claims the same pod name.
 type pendingNetworkCleanup struct {
+	Pod         ocicni.PodNetwork       `json:"pod"`
+	Ports       []*hostport.PortMapping `json:"ports,omitempty"`
+	Pins        map[nsmgr.NSType]string `json:"pins,omitempty"`
+	DELComplete bool                    `json:"delComplete"`
+
+	path             string
 	sb               *sandbox.Sandbox
 	removeNamespaces func() error
 }
 
+func newPendingNetworkCleanup(
+	sb *sandbox.Sandbox, pod *ocicni.PodNetwork, removeNamespaces func() error,
+) *pendingNetworkCleanup {
+	task := &pendingNetworkCleanup{
+		Pod:              *pod,
+		Ports:            sb.PortMappings(),
+		sb:               sb,
+		removeNamespaces: removeNamespaces,
+	}
+
+	if removeNamespaces != nil {
+		task.Pins = make(map[nsmgr.NSType]string)
+		for _, ns := range sb.NamespacePaths() {
+			task.Pins[ns.Type()] = ns.Path()
+		}
+	}
+
+	return task
+}
+
 func (s *Server) cleanupNetwork(ctx context.Context, task *pendingNetworkCleanup) error {
-	if err := s.networkStop(ctx, task.sb); err != nil {
-		return err
+	if !task.DELComplete {
+		if err := s.tearDownPodNetwork(ctx, &task.Pod, task.Ports); err != nil {
+			return err
+		}
+
+		task.DELComplete = true
+		if task.sb != nil {
+			if err := task.sb.SetNetworkStopped(ctx, false); err != nil {
+				return err
+			}
+		}
 	}
 
 	if task.removeNamespaces != nil {
-		return task.removeNamespaces()
+		// If namespace removal fails, restart should resume at this step.
+		if task.path != "" {
+			if err := s.saveNetworkCleanup(task); err != nil {
+				return err
+			}
+		}
+
+		if err := task.removeNamespaces(); err != nil {
+			return err
+		}
+	}
+
+	if task.path != "" {
+		if err := os.Remove(task.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 
 	return nil
@@ -50,7 +105,7 @@ func (s *Server) enqueueNetworkCleanup(task *pendingNetworkCleanup) {
 		log.Warnf(
 			context.Background(),
 			"Server shutting down with pending network cleanup for %s",
-			task.sb.ID(),
+			task.Pod.ID,
 		)
 
 		return
@@ -95,7 +150,7 @@ func (s *Server) processNetworkCleanup(
 	}
 
 	if err := s.cleanupNetwork(ctx, task); err != nil && ctx.Err() == nil {
-		log.Warnf(ctx, "Network cleanup for sandbox %s failed, retrying: %v", task.sb.ID(), err)
+		log.Warnf(ctx, "Network cleanup for sandbox %s failed, retrying: %v", task.Pod.ID, err)
 		queue.AddRateLimited(task)
 	} else {
 		queue.Forget(task)
