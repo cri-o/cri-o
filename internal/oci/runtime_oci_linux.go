@@ -59,62 +59,13 @@ func (r *runtimeOCI) PortForwardContainer(
 		}
 		defer conn.Close()
 
-		errCh := make(chan error, 2)
-
 		debug := func(format string, args ...any) {
 			log.Debugf(ctx, fmt.Sprintf(
 				"PortForward (id: %s, port: %d): %s", c.ID(), port, format,
 			), args...)
 		}
 
-		// Copy from the namespace port connection to the client stream
-		go func() {
-			debug("copy data from container to client")
-
-			_, err := io.Copy(stream, conn)
-			errCh <- err
-		}()
-
-		// Copy from the client stream to the namespace port connection
-		go func() {
-			debug("copy data from client to container")
-
-			_, err := io.Copy(conn, stream)
-			errCh <- err
-		}()
-
-		// Wait until the first error is returned by one of the connections we
-		// use errFwd to store the result of the port forwarding operation if
-		// the context is cancelled close everything and return
-		var errFwd error
-		select {
-		case errFwd = <-errCh:
-			debug("stop forwarding in direction: %v", errFwd)
-		case <-ctx.Done():
-			debug("cancelled: %v", ctx.Err())
-
-			return ctx.Err()
-		}
-
-		// give a chance to terminate gracefully or timeout
-		const timeout = time.Second
-		select {
-		case e := <-errCh:
-			if errFwd == nil {
-				errFwd = e
-			}
-
-			debug("stopped forwarding in both directions")
-
-		case <-time.After(timeout):
-			debug("timed out waiting to close the connection")
-
-		case <-ctx.Done():
-			debug("cancelled: %v", ctx.Err())
-			errFwd = ctx.Err()
-		}
-
-		return errFwd
+		return forwardStreams(ctx, conn, stream, debug)
 	}); err != nil {
 		return fmt.Errorf(
 			"port forward into network namespace %q: %w", netNsPath, err,
@@ -124,6 +75,77 @@ func (r *runtimeOCI) PortForwardContainer(
 	log.Infof(ctx, "Finished port forwarding for %q on port %d", c.ID(), port)
 
 	return nil
+}
+
+// forwardStreams copies data in both directions between the connection to the
+// container port and the client stream until one direction ends and the other
+// one either ends as well or times out.
+func forwardStreams(
+	ctx context.Context,
+	conn net.Conn,
+	stream io.ReadWriteCloser,
+	debug func(format string, args ...any),
+) error {
+	errCh := make(chan error, 2)
+
+	// Copy from the namespace port connection to the client stream
+	go func() {
+		debug("copy data from container to client")
+
+		_, err := io.Copy(stream, conn)
+		errCh <- err
+	}()
+
+	// Copy from the client stream to the namespace port connection
+	go func() {
+		debug("copy data from client to container")
+
+		_, err := io.Copy(conn, stream)
+		if err == nil {
+			// Pass the client's EOF on to the container port, so that a
+			// server reading until EOF can still send its reply.
+			if cw, ok := conn.(interface{ CloseWrite() error }); ok {
+				if cwErr := cw.CloseWrite(); cwErr != nil {
+					debug("close write side of container connection: %v", cwErr)
+				}
+			}
+		}
+
+		errCh <- err
+	}()
+
+	// Wait until the first error is returned by one of the connections we
+	// use errFwd to store the result of the port forwarding operation if
+	// the context is cancelled close everything and return
+	var errFwd error
+	select {
+	case errFwd = <-errCh:
+		debug("stop forwarding in direction: %v", errFwd)
+	case <-ctx.Done():
+		debug("cancelled: %v", ctx.Err())
+
+		return ctx.Err()
+	}
+
+	// give a chance to terminate gracefully or timeout
+	const timeout = time.Second
+	select {
+	case e := <-errCh:
+		if errFwd == nil {
+			errFwd = e
+		}
+
+		debug("stopped forwarding in both directions")
+
+	case <-time.After(timeout):
+		debug("timed out waiting to close the connection")
+
+	case <-ctx.Done():
+		debug("cancelled: %v", ctx.Err())
+		errFwd = ctx.Err()
+	}
+
+	return errFwd
 }
 
 // setSysProcAttr sets Linux-specific SysProcAttr for exec commands
