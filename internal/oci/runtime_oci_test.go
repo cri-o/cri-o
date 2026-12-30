@@ -5,10 +5,13 @@ import (
 	"math/rand"
 	"os"
 	"os/exec"
+	"syscall"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"go.podman.io/common/pkg/signal"
 	"go.uber.org/mock/gomock"
 	kwait "k8s.io/apimachinery/pkg/util/wait"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
@@ -134,6 +137,40 @@ var _ = t.Describe("Oci", func() {
 			// Then
 			waitOnContainerTimeout(sut, shortTimeout, mediumTimeout, sleepProcess)
 		})
+		DescribeTable("should first send",
+			func(status specs.ContainerState, started time.Time, expectedSignal syscall.Signal) {
+				// Given
+				// No PID, so the stop loop returns after the first signal.
+				state := &oci.ContainerState{Started: started}
+				state.Status = status
+				sut.SetState(state)
+
+				var sentSignal string
+
+				runner.EXPECT().Command(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ string, args ...string) any {
+						sentSignal = args[len(args)-1]
+
+						return exec.Command("/bin/true")
+					},
+				)
+				sut.SetAsStopping()
+
+				// When
+				runtime.StopLoopForContainer(context.Background(), sut, bm)
+
+				// Then
+				Expect(signal.ParseSignal(sentSignal)).To(Equal(expectedSignal))
+			},
+			Entry("KILL if it was never started",
+				specs.StateCreated, time.Time{}, syscall.SIGKILL),
+			// The cached status can lag behind a start.
+			Entry("the stop signal if it was started, but is still cached as created",
+				specs.StateCreated, time.Now(), syscall.SIGTERM),
+			// The start time is lost if CRI-O dies before saving it.
+			Entry("the stop signal if it is running without a start time",
+				specs.StateRunning, time.Time{}, syscall.SIGTERM),
+		)
 		It("should interrupt longer stop timeout", func() {
 			// Given
 			containerIgnoreSignalCmdrunnerMock(sleepProcess, runner)
