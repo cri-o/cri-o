@@ -12,6 +12,8 @@ The CRI-O configuration file specifies all of the available configuration option
 
 CRI-O supports partial configuration reload during runtime, which can be done by sending SIGHUP to the running process. Currently supported options in `crio.conf` are explicitly marked with 'This option supports live configuration reload'.
 
+Options that were passed to `crio` on the command line, or through the environment variables bound to them, keep their value on a reload and still take precedence over the configuration files.
+
 The containers-registries.conf(5) file can be reloaded as well by sending SIGHUP to the `crio` process.
 
 The default crio.conf is located at /etc/crio/crio.conf.
