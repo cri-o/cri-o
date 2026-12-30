@@ -70,7 +70,12 @@ function cleanup() {
 
 	crictl stop "$ctr_id"
 	crictl rm "$ctr_id"
-	crictl stopp "$pod_id"
+	# The shim can spin for up to its 30s dial timeout per kill RPC when the
+	# peer-pod agent socket is already gone (kata-containers/kata-containers#14764),
+	# for example when the VM is torn down while the sandbox is being stopped.
+	# CRI-O's stop escalation (TERM, wait, SIGKILL) then needs up to ~90s to
+	# return, which the default CRICTL_TIMEOUT of 30s cuts off mid-flight.
+	CRICTL_TIMEOUT=180s crictl stopp "$pod_id"
 	crictl rmp "$pod_id"
 	if [[ "$kata" == "true" ]]; then
 		wait_caa_vm_deleted "$pod_id"
