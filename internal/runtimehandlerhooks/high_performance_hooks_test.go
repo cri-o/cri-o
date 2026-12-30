@@ -695,7 +695,7 @@ var _ = Describe("high_performance_hooks", func() {
 
 		//nolint:dupl // test helper intentionally mirrors verifySetCPUScalingGovernor
 		verifySetCPUPMQOSResumeLatency := func(latency string, expected string, expected_save string, expect_error bool) {
-			err := doSetCPUPMQOSResumeLatency(container, latency, cpuDir, cpuSaveDir)
+			err := doSetCPUPMQOSResumeLatency(container, latency, "", cpuDir, cpuSaveDir)
 			if !expect_error {
 				Expect(err).ShouldNot(HaveOccurred())
 			} else {
@@ -860,7 +860,7 @@ var _ = Describe("high_performance_hooks", func() {
 
 		//nolint:dupl // test helper intentionally mirrors verifySetCPUPMQOSResumeLatency
 		verifySetCPUScalingGovernor := func(governor string, expected string, expected_save string, expect_error bool) {
-			err := doSetCPUFreqGovernor(container, governor, cpuDir, cpuSaveDir)
+			err := doSetCPUFreqGovernor(container, governor, "", cpuDir, cpuSaveDir)
 			if !expect_error {
 				Expect(err).ShouldNot(HaveOccurred())
 			} else {
@@ -968,6 +968,38 @@ var _ = Describe("high_performance_hooks", func() {
 					governorSchedutil,
 					false,
 				)
+			})
+
+			It("should not change the scaling governor of shared CPUs", func() {
+				readGovernor := func(dir, cpu string) string {
+					content, err := os.ReadFile(
+						filepath.Join(dir, cpu, "cpufreq", "scaling_governor"),
+					)
+					Expect(err).ToNot(HaveOccurred())
+
+					return strings.Trim(string(content), "\n")
+				}
+
+				Expect(
+					doSetCPUFreqGovernor(container, governorPerformance, "1", cpuDir, cpuSaveDir),
+				).To(Succeed())
+				Expect(readGovernor(cpuDir, "cpu0")).To(Equal(governorPerformance))
+				Expect(readGovernor(cpuSaveDir, "cpu0")).To(Equal(governorSchedutil))
+				Expect(readGovernor(cpuDir, "cpu1")).To(Equal(governorSchedutil))
+				Expect(
+					filepath.Join(cpuSaveDir, "cpu1", "cpufreq", "scaling_governor"),
+				).ToNot(BeAnExistingFile())
+
+				// Simulate another container that set the governor on the shared CPU.
+				Expect(os.WriteFile(
+					filepath.Join(cpuDir, "cpu1", "cpufreq", "scaling_governor"),
+					[]byte(governorPerformance),
+					0o644,
+				)).To(Succeed())
+
+				Expect(doSetCPUFreqGovernor(container, "", "1", cpuDir, cpuSaveDir)).To(Succeed())
+				Expect(readGovernor(cpuDir, "cpu0")).To(Equal(governorSchedutil))
+				Expect(readGovernor(cpuDir, "cpu1")).To(Equal(governorPerformance))
 			})
 		})
 
