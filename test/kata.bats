@@ -20,21 +20,24 @@ function teardown() {
 	fi
 	start_crio
 
-	# make sure no kata process is running before we start a container
-	output="$(ps --no-headers -C containerd-shim-kata-v2 | wc -l)"
-	echo "$output"
-	[[ "$output" == "0" ]]
+	# Scope every check to the sandbox's own shim.pid, so tests running in
+	# parallel with their own pods cannot break them.
+	[ -z "$(find "$TESTDIR" -type f -name shim.pid -print -quit)" ]
 
 	pod_id=$(crictl runp "$TESTDATA"/sandbox_config.json)
 
-	# verify that the shim is running
-	[ "$(ps --no-headers -C containerd-shim-kata-v2 | wc -l)" == "1" ]
+	# verify that the shim of this sandbox is running
+	shim_pid_file=$(find "$TESTDIR" -type f -name shim.pid -print -quit)
+	[ -n "$shim_pid_file" ]
+	shim_pid=$(cat "$shim_pid_file")
+	ps --no-headers -o cmd -p "$shim_pid" | grep -q containerd-shim-kata-v2
 
 	crictl stopp "$pod_id"
 	crictl rmp "$pod_id"
 
 	# verify that the shim goes away with the pod
-	[ "$(ps --no-headers -C containerd-shim-kata-v2 | wc -l)" == "0" ]
+	[ -z "$(find "$TESTDIR" -type f -name shim.pid -print -quit)" ]
+	run ! kill -0 "$shim_pid" 2> /dev/null
 }
 
 @test "crio restore with vm runtime and dead shim" {
