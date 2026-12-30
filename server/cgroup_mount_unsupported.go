@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"runtime"
 
+	"github.com/moby/sys/mountinfo"
 	rspec "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/opencontainers/runtime-tools/generate"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
@@ -33,3 +34,10 @@ func validateCgroupMountNotCovered(_ *types.ContainerConfig, _ []rspec.Mount) er
 }
 
 func applyCgroupMountMode(_ *generate.Generator, _ *types.ContainerConfig) {}
+
+func preserveHostCgroupMountOptions(
+	_ *rspec.Spec,
+	_ func(path string) (*mountinfo.Info, error),
+) error {
+	return nil
+}

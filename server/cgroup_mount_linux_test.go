@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/moby/sys/mountinfo"
 	rspec "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/opencontainers/runtime-tools/generate"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
@@ -301,4 +303,126 @@ func TestApplyCgroupMountMode(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPreserveHostCgroupMountOptions(t *testing.T) {
+	t.Parallel()
+
+	hostMount := &mountinfo.Info{
+		FSType:     "cgroup2",
+		VFSOptions: "rw,nsdelegate,memory_recursiveprot",
+	}
+	cgroupMount := rspec.Mount{
+		Destination: cgroupSysFsPath,
+		Type:        "cgroup",
+		Source:      "cgroup",
+		Options:     []string{"nosuid", "rw"},
+	}
+	bindMount := rspec.Mount{
+		Destination: cgroupSysFsPath,
+		Type:        "bind",
+		Source:      cgroupSysFsPath,
+		Options:     []string{"rbind", "rw"},
+	}
+	cgroupNamespace := &rspec.Linux{
+		Namespaces: []rspec.LinuxNamespace{{Type: rspec.CgroupNamespace}},
+	}
+	pidNamespace := &rspec.Linux{
+		Namespaces: []rspec.LinuxNamespace{{Type: rspec.PIDNamespace}},
+	}
+
+	for _, tc := range []struct {
+		name    string
+		spec    rspec.Spec
+		mountOf func(string) (*mountinfo.Info, error)
+		want    []string
+		wantErr bool
+	}{
+		{
+			name:    "host cgroup namespace gets the host options",
+			spec:    rspec.Spec{Linux: pidNamespace, Mounts: []rspec.Mount{cgroupMount}},
+			mountOf: hostMountReader(hostMount, nil),
+			want:    []string{"nosuid", "rw", "nsdelegate", "memory_recursiveprot"},
+		},
+		{
+			name:    "no namespaces gets the host options",
+			spec:    rspec.Spec{Mounts: []rspec.Mount{cgroupMount}},
+			mountOf: hostMountReader(hostMount, nil),
+			want:    []string{"nosuid", "rw", "nsdelegate", "memory_recursiveprot"},
+		},
+		{
+			name:    "host options already on the mount are not repeated",
+			spec:    rspec.Spec{Mounts: []rspec.Mount{cgroupMount}},
+			mountOf: hostMountReader(&mountinfo.Info{FSType: "cgroup2", VFSOptions: "rw,nosuid,nsdelegate"}, nil),
+			want:    []string{"nosuid", "rw", "nsdelegate"},
+		},
+		{
+			name:    "host access mode is not copied",
+			spec:    rspec.Spec{Mounts: []rspec.Mount{cgroupMount}},
+			mountOf: hostMountReader(&mountinfo.Info{FSType: "cgroup2", VFSOptions: "ro"}, nil),
+			want:    []string{"nosuid", "rw"},
+		},
+		{
+			name:    "cgroup v1 host keeps the mount options",
+			spec:    rspec.Spec{Mounts: []rspec.Mount{cgroupMount}},
+			mountOf: hostMountReader(&mountinfo.Info{FSType: "tmpfs", VFSOptions: "rw,mode=755"}, nil),
+			want:    []string{"nosuid", "rw"},
+		},
+		{
+			name:    "host options cannot be read",
+			spec:    rspec.Spec{Mounts: []rspec.Mount{cgroupMount}},
+			mountOf: hostMountReader(nil, errors.New("mountinfo")),
+			wantErr: true,
+		},
+		{
+			name:    "cgroup namespace keeps the mount and does not read the host",
+			spec:    rspec.Spec{Linux: cgroupNamespace, Mounts: []rspec.Mount{cgroupMount}},
+			mountOf: hostMountReader(nil, errors.New("must not be called")),
+			want:    []string{"nosuid", "rw"},
+		},
+		{
+			name:    "bind mount keeps its options and does not read the host",
+			spec:    rspec.Spec{Mounts: []rspec.Mount{bindMount}},
+			mountOf: hostMountReader(nil, errors.New("must not be called")),
+			want:    []string{"rbind", "rw"},
+		},
+		{
+			name:    "no cgroup mount does not read the host",
+			spec:    rspec.Spec{Mounts: []rspec.Mount{{Destination: "/sys", Type: "sysfs", Source: "sysfs"}}},
+			mountOf: hostMountReader(nil, errors.New("must not be called")),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := preserveHostCgroupMountOptions(&tc.spec, tc.mountOf)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("got error %v, want error %t", err, tc.wantErr)
+			}
+
+			if tc.wantErr {
+				return
+			}
+
+			if got := mountOptionsAt(&tc.spec, cgroupSysFsPath); !slices.Equal(got, tc.want) {
+				t.Fatalf("got options %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func hostMountReader(info *mountinfo.Info, err error) func(string) (*mountinfo.Info, error) {
+	return func(string) (*mountinfo.Info, error) {
+		return info, err
+	}
+}
+
+func mountOptionsAt(spec *rspec.Spec, destination string) []string {
+	for _, m := range spec.Mounts {
+		if m.Destination == destination {
+			return m.Options
+		}
+	}
+
+	return nil
 }
