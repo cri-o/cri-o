@@ -74,6 +74,30 @@ func (s *Sandbox) RemoveManagedNamespaces() error {
 	})
 }
 
+// RemoveManagedNamespacesExceptNet removes every managed namespace
+// except the network namespace. It is used while CNI teardown is still
+// pending so a later DEL retry keeps the same netns path; the netns is
+// removed by RemoveManagedNamespaces after teardown succeeds.
+func (s *Sandbox) RemoveManagedNamespacesExceptNet() error {
+	errs := make([]error, 0)
+
+	for _, ns := range []nsmgr.Namespace{s.utsns, s.ipcns, s.userns} {
+		if ns == nil {
+			continue
+		}
+
+		if err := ns.Remove(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	if len(errs) != 0 {
+		return fmt.Errorf("removing namespaces encountered the following errors %v", errs)
+	}
+
+	return nil
+}
+
 func (s *Sandbox) runFunctionOnNamespaces(toRun func(nsmgr.Namespace) error) error {
 	errs := make([]error, 0)
 

@@ -17,6 +17,10 @@ limitations under the License.
 package hostport
 
 import (
+	"context"
+	"sync"
+
+	"golang.org/x/sync/semaphore"
 	v1 "k8s.io/api/core/v1"
 )
 
@@ -32,7 +36,24 @@ type HostPortManager interface {
 	Add(id, name, podIP string, hostportMappings []*PortMapping) error
 	// Remove cleans up matching port mappings
 	// Remove must be able to clean up port mappings without pod IP
-	Remove(id string, hostportMappings []*PortMapping) error
+	Remove(ctx context.Context, id string, hostportMappings []*PortMapping) error
+}
+
+// A cleanup worker must be able to stop waiting even if an unrelated Add
+// holds the lock while an external command is stalled.
+type operationLock struct {
+	once sync.Once
+	sem  *semaphore.Weighted
+}
+
+func (l *operationLock) lock(ctx context.Context) error {
+	l.once.Do(func() { l.sem = semaphore.NewWeighted(1) })
+
+	return l.sem.Acquire(ctx, 1)
+}
+
+func (l *operationLock) unlock() {
+	l.sem.Release(1)
 }
 
 // PortMapping represents a network port in a container.

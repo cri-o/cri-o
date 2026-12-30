@@ -26,7 +26,6 @@ import (
 	"net"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/sirupsen/logrus"
 	utilexec "k8s.io/utils/exec"
@@ -48,7 +47,7 @@ const (
 
 type hostportManagerIPTables struct {
 	iptables utiliptables.Interface
-	mu       sync.Mutex
+	mu       operationLock
 }
 
 // newHostportManagerIPTables creates a new iptables HostPortManager.
@@ -70,20 +69,24 @@ func (hm *hostportManagerIPTables) Add(
 	id, name, podIP string,
 	hostportMappings []*PortMapping,
 ) (err error) {
+	ctx := context.Background()
+	if err := hm.mu.lock(ctx); err != nil {
+		return err
+	}
+	defer hm.mu.unlock()
+
+	// Serialize every access to this runner, including chain creation, so
+	// Remove never waits for Add on the runner's internal mutex.
 	if err := ensureKubeHostportChains(hm.iptables); err != nil {
 		return err
 	}
-
-	// Ensure atomicity for iptables operations
-	hm.mu.Lock()
-	defer hm.mu.Unlock()
 
 	natChains := bytes.NewBuffer(nil)
 	natRules := bytes.NewBuffer(nil)
 
 	writeLine(natChains, "*nat")
 
-	existingChains, existingRules, err := getExistingHostportIPTablesRules(hm.iptables)
+	existingChains, existingRules, err := getExistingHostportIPTablesRules(ctx, hm.iptables)
 	if err != nil {
 		return err
 	}
@@ -155,19 +158,25 @@ func (hm *hostportManagerIPTables) Add(
 
 	writeLine(natRules, "COMMIT")
 
-	return hm.syncIPTables(append(natChains.Bytes(), natRules.Bytes()...))
+	return hm.syncIPTables(ctx, append(natChains.Bytes(), natRules.Bytes()...))
 }
 
-func (hm *hostportManagerIPTables) Remove(id string, hostportMappings []*PortMapping) (err error) {
+func (hm *hostportManagerIPTables) Remove(
+	ctx context.Context,
+	id string,
+	hostportMappings []*PortMapping,
+) (err error) {
 	// Ensure atomicity for iptables operations
-	hm.mu.Lock()
-	defer hm.mu.Unlock()
+	if err := hm.mu.lock(ctx); err != nil {
+		return err
+	}
+	defer hm.mu.unlock()
 
 	var existingChains map[utiliptables.Chain]string
 
 	var existingRules []string
 
-	existingChains, existingRules, err = getExistingHostportIPTablesRules(hm.iptables)
+	existingChains, existingRules, err = getExistingHostportIPTablesRules(ctx, hm.iptables)
 	if err != nil {
 		return err
 	}
@@ -217,14 +226,16 @@ func (hm *hostportManagerIPTables) Remove(id string, hostportMappings []*PortMap
 
 	writeLine(natRules, "COMMIT")
 
-	return hm.syncIPTables(append(natChains.Bytes(), natRules.Bytes()...))
+	return hm.syncIPTables(ctx, append(natChains.Bytes(), natRules.Bytes()...))
 }
 
 // syncIPTables executes iptables-restore with given lines.
-func (hm *hostportManagerIPTables) syncIPTables(lines []byte) error {
+func (hm *hostportManagerIPTables) syncIPTables(ctx context.Context, lines []byte) error {
 	logrus.Infof("Restoring iptables rules: %s", lines)
 
-	err := hm.iptables.RestoreAll(lines, utiliptables.NoFlushTables, utiliptables.RestoreCounters)
+	err := hm.iptables.RestoreAll(
+		ctx, lines, utiliptables.NoFlushTables, utiliptables.RestoreCounters,
+	)
 	if err != nil {
 		return fmt.Errorf("failed to execute iptables-restore: %w", err)
 	}
@@ -329,11 +340,12 @@ func getHostportChain(prefix, id string, pm *PortMapping) utiliptables.Chain {
 //
 //nolint:gocritic // unnamedResult: consider giving a name to these results
 func getExistingHostportIPTablesRules(
+	ctx context.Context,
 	iptables utiliptables.Interface,
 ) (map[utiliptables.Chain]string, []string, error) {
 	iptablesData := bytes.NewBuffer(nil)
 
-	err := iptables.SaveInto(utiliptables.TableNAT, iptablesData)
+	err := iptables.SaveInto(ctx, utiliptables.TableNAT, iptablesData)
 	if err != nil { // if we failed to get any rules
 		return nil, nil, fmt.Errorf("failed to execute iptables-save: %w", err)
 	}

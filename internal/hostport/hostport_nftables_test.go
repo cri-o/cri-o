@@ -124,7 +124,7 @@ add rule ip crio-hostports prerouting fib daddr type local  goto hostports
 
 		// Remove all added hostports
 		for _, tc := range testCasesV4 {
-			err := manager.Remove(tc.id, tc.portMappings)
+			err := manager.Remove(context.Background(), tc.id, tc.portMappings)
 			Expect(err).NotTo(HaveOccurred())
 		}
 
@@ -150,7 +150,7 @@ add rule ip crio-hostports prerouting fib daddr type local  goto hostports
 
 		// Remove all added hostports
 		for _, tc := range testCasesV6 {
-			err := manager.Remove(tc.id, tc.portMappings)
+			err := manager.Remove(context.Background(), tc.id, tc.portMappings)
 			Expect(err).NotTo(HaveOccurred())
 		}
 

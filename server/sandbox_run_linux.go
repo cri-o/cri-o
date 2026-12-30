@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	cnitypes "github.com/containernetworking/cni/pkg/types"
 	current "github.com/containernetworking/cni/pkg/types/100"
 	json "github.com/json-iterator/go"
 	spec "github.com/opencontainers/runtime-spec/specs-go"
@@ -902,7 +901,6 @@ func (s *Server) runPodSandbox(
 		g,
 		sboxName,
 		nsCleanupFunc,
-		nsCleanupDescription,
 		resourceCleaner,
 	)
 	if err != nil {
@@ -1031,6 +1029,8 @@ func (s *Server) finalizeSandboxCreation(
 	if isContextError(ctx.Err()) {
 		if err := s.resourceStore.Put(sboxName, sb, resourceCleaner); err != nil {
 			log.Errorf(ctx, "RunSandbox: failed to save progress of sandbox %s: %v", sboxID, err)
+		} else {
+			*storeResource = true
 		}
 
 		log.Infof(
@@ -1038,8 +1038,6 @@ func (s *Server) finalizeSandboxCreation(
 			"RunSandbox: context was either canceled or the deadline was exceeded: %v",
 			ctx.Err(),
 		)
-		// should not cleanup
-		*storeResource = true
 
 		return nil, ctx.Err()
 	}
@@ -1992,37 +1990,14 @@ func (s *Server) setupSandboxNetwork(
 	g *generate.Generator,
 	sboxName string,
 	nsCleanupFunc func() error,
-	nsCleanupDescription string,
 	resourceCleaner *resourcestore.ResourceCleaner,
 ) ([]string, error) {
-	// now that we have the namespaces, we should create the network if we're managing namespace Lifecycle
-	var ips []string
-
-	var result cnitypes.Result
-
-	// TODO: Pass interface instead of individual field.
 	s.resourceStore.SetStageForResource(ctx, sboxName, "sandbox network creation")
 
-	var err error
-
-	ips, result, err = s.networkStart(ctx, sb)
+	ips, result, err := s.networkStart(ctx, sb, resourceCleaner, nsCleanupFunc)
 	if err != nil {
-		resourceCleaner.Add(ctx, nsCleanupDescription, nsCleanupFunc)
-
 		return nil, err
 	}
-
-	resourceCleaner.Add(ctx, "runSandbox: stopping network for sandbox"+sb.ID(), func() error {
-		// use a new context to prevent an expired context from preventing a stop
-		if err := s.networkStop(context.Background(), sb); err != nil {
-			return fmt.Errorf("error stopping network on cleanup: %w", err)
-		}
-
-		// Now that we've succeeded in stopping the network, cleanup namespaces
-		log.Infof(ctx, "%s", nsCleanupDescription)
-
-		return nsCleanupFunc()
-	})
 
 	if result != nil {
 		resultCurrent, err := current.NewResultFromResult(result)

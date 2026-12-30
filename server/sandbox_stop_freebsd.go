@@ -21,12 +21,19 @@ func (s *Server) stopPodSandbox(ctx context.Context, sb *sandbox.Sandbox) error 
 	stopMutex.Lock()
 	defer stopMutex.Unlock()
 
-	// Clean up sandbox networking and close its network namespace.
-	if err := s.networkStop(ctx, sb); err != nil {
-		return err
-	}
+	// Stop the containers even when DEL fails. Keep the netns and report
+	// the error so a later Stop or Remove can retry the same teardown.
+	networkErr := s.networkStop(ctx, sb)
 
 	if sb.Stopped() {
+		if networkErr != nil {
+			return networkErr
+		}
+
+		if err := sb.RemoveManagedNamespaces(); err != nil {
+			return fmt.Errorf("unable to remove managed namespaces: %w", err)
+		}
+
 		log.Infof(ctx, "Stopped pod sandbox (already stopped): %s", sb.ID())
 		return nil
 	}
@@ -70,11 +77,21 @@ func (s *Server) stopPodSandbox(ctx context.Context, sb *sandbox.Sandbox) error 
 	}
 
 	podInfraContainer := sb.InfraContainer()
-	if err := s.stopContainer(ctx, podInfraContainer, totalTimeout); err != nil && !errors.Is(err, storage.ErrContainerUnknown) && !errors.Is(err, oci.ErrContainerStopped) {
+	if err := s.stopContainer(
+		ctx,
+		podInfraContainer,
+		totalTimeout,
+	); err != nil && !errors.Is(err, storage.ErrContainerUnknown) &&
+		!errors.Is(err, oci.ErrContainerStopped) {
 		return fmt.Errorf("failed to stop infra container for pod sandbox %s: %w", sb.ID(), err)
 	}
 
-	if err := sb.RemoveManagedNamespaces(); err != nil {
+	removeNamespaces := sb.RemoveManagedNamespaces
+	if networkErr != nil {
+		removeNamespaces = sb.RemoveManagedNamespacesExceptNet
+	}
+
+	if err := removeNamespaces(); err != nil {
 		return fmt.Errorf("unable to remove managed namespaces: %w", err)
 	}
 
@@ -90,5 +107,5 @@ func (s *Server) stopPodSandbox(ctx context.Context, sb *sandbox.Sandbox) error 
 	sb.SetStopped(ctx, true)
 	s.generateCRIEvent(ctx, sb.InfraContainer(), types.ContainerEventType_CONTAINER_STOPPED_EVENT)
 
-	return nil
+	return networkErr
 }

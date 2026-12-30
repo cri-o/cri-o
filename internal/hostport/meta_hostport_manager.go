@@ -154,7 +154,11 @@ func (mh *metaHostportManager) Add(id, name, podIP string, hostportMappings []*P
 	return nil
 }
 
-func (mh *metaHostportManager) Remove(id string, hostportMappings []*PortMapping) error {
+func (mh *metaHostportManager) Remove(
+	ctx context.Context,
+	id string,
+	hostportMappings []*PortMapping,
+) error {
 	var errstrings []string
 	// Remove may not have the IP information, so we try to clean us much as possible
 	// and warn about the possible errors. We also use both managers, if available,
@@ -167,19 +171,23 @@ func (mh *metaHostportManager) Remove(id string, hostportMappings []*PortMapping
 		}
 
 		if managers.nftables != nil {
-			err := managers.nftables.Remove(id, mappingsForFamily)
+			err := managers.nftables.Remove(ctx, id, mappingsForFamily)
 			if err != nil {
 				errstrings = append(errstrings, err.Error())
 			}
 		}
 
 		if managers.iptables != nil {
-			err := managers.iptables.Remove(id, mappingsForFamily)
+			err := managers.iptables.Remove(ctx, id, mappingsForFamily)
 			// Ignore iptables errors if we're primarily using nftables
 			if err != nil && managers.nftables == nil {
 				errstrings = append(errstrings, err.Error())
 			}
 		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	if len(errstrings) > 0 {

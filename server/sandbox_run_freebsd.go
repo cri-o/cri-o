@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	cnitypes "github.com/containernetworking/cni/pkg/types"
 	current "github.com/containernetworking/cni/pkg/types/100"
 	"github.com/cri-o/cri-o/internal/annotations"
 	"github.com/cri-o/cri-o/internal/config/node"
@@ -26,7 +25,6 @@ import (
 	json "github.com/json-iterator/go"
 	"github.com/opencontainers/runtime-tools/generate"
 	selinux "github.com/opencontainers/selinux/go-selinux"
-	"github.com/sirupsen/logrus"
 	"go.podman.io/storage"
 	"go.podman.io/storage/pkg/idtools"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
@@ -59,9 +57,9 @@ func (s *Server) runPodSandbox(ctx context.Context, req *types.RunPodSandboxRequ
 	sboxId := sbox.ID()
 	sboxName := sbox.Name()
 	resourceCleaner := resourcestore.NewResourceCleaner()
+	storeResource := false
 	defer func() {
-		// no error, no need to cleanup
-		if retErr == nil || isContextError(retErr) {
+		if retErr == nil || storeResource {
 			return
 		}
 		if err := resourceCleaner.Cleanup(); err != nil {
@@ -523,27 +521,11 @@ func (s *Server) runPodSandbox(ctx context.Context, req *types.RunPodSandboxRequ
 		return nil
 	})
 
-	// now that we have the namespaces, we should create the network if we're managing namespace Lifecycle
-	var ips []string
-	var result cnitypes.Result
-
 	s.resourceStore.SetStageForResource(ctx, sboxName, "sandbox network creation")
-	logrus.Debugf("Calling s.networkStart")
-	ips, result, err = s.networkStart(ctx, sb)
+	ips, result, err := s.networkStart(ctx, sb, resourceCleaner, nsCleanupFunc)
 	if err != nil {
-		resourceCleaner.Add(ctx, nsCleanupDescription, nsCleanupFunc)
 		return nil, err
 	}
-	resourceCleaner.Add(ctx, "runSandbox: stopping network for sandbox"+sb.ID(), func() error {
-		// use a new context to prevent an expired context from preventing a stop
-		if err := s.networkStop(context.Background(), sb); err != nil {
-			return fmt.Errorf("error stopping network on cleanup: %w", err)
-		}
-
-		// Now that we've succeeded in stopping the network, cleanup namespaces
-		log.Infof(ctx, nsCleanupDescription)
-		return nsCleanupFunc()
-	})
 	if result != nil {
 		resultCurrent, err := current.NewResultFromResult(result)
 		if err != nil {
@@ -577,6 +559,8 @@ func (s *Server) runPodSandbox(ctx context.Context, req *types.RunPodSandboxRequ
 	if isContextError(ctx.Err()) {
 		if err := s.resourceStore.Put(sboxName, sb, resourceCleaner); err != nil {
 			log.Errorf(ctx, "RunSandbox: failed to save progress of sandbox %s: %v", sboxId, err)
+		} else {
+			storeResource = true
 		}
 		log.Infof(ctx, "RunSandbox: context was either canceled or the deadline was exceeded: %v", ctx.Err())
 		return nil, ctx.Err()

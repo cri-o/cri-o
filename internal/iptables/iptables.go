@@ -24,6 +24,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -69,7 +70,7 @@ type Interface interface {
 	// Protocol returns the IP family this instance is managing,
 	Protocol() Protocol
 	// SaveInto calls `iptables-save` for table and stores result in a given buffer.
-	SaveInto(table Table, buffer *bytes.Buffer) error
+	SaveInto(ctx context.Context, table Table, buffer *bytes.Buffer) error
 	// Restore runs `iptables-restore` passing data through []byte.
 	// table is the Table to restore
 	// data should be formatted like the output of SaveInto()
@@ -77,7 +78,12 @@ type Interface interface {
 	// counters sets the "--counters" flag. see: RestoreCountersFlag
 	Restore(table Table, data []byte, flush FlushFlag, counters RestoreCountersFlag) error
 	// RestoreAll is the same as Restore except that no table is specified.
-	RestoreAll(data []byte, flush FlushFlag, counters RestoreCountersFlag) error
+	RestoreAll(
+		ctx context.Context,
+		data []byte,
+		flush FlushFlag,
+		counters RestoreCountersFlag,
+	) error
 	// Monitor detects when the given iptables tables have been flushed by an external
 	// tool (e.g. a firewall reload) by creating canary chains and polling to see if
 	// they have been deleted. (Specifically, it polls tables[0] every interval until
@@ -381,8 +387,17 @@ func (runner *runner) Protocol() Protocol {
 	return runner.protocol
 }
 
+// The k8s executor does not expose WaitDelay. Bound the wait for I/O
+// as well as the command itself in case a child inherits one of the pipes.
+func saveRestoreCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second
+
+	return cmd
+}
+
 // SaveInto is part of Interface.
-func (runner *runner) SaveInto(table Table, buffer *bytes.Buffer) error {
+func (runner *runner) SaveInto(ctx context.Context, table Table, buffer *bytes.Buffer) error {
 	runner.mu.Lock()
 	defer runner.mu.Unlock()
 
@@ -392,12 +407,12 @@ func (runner *runner) SaveInto(table Table, buffer *bytes.Buffer) error {
 	// run and return
 	iptablesSaveCmd := iptablesSaveCommand(runner.protocol)
 	args := []string{"-t", string(table)}
-	log.Debugf(context.Background(), "Running (command=%q arguments=%+v)", iptablesSaveCmd, args)
-	cmd := runner.exec.Command(iptablesSaveCmd, args...)
-	cmd.SetStdout(buffer)
+	log.Debugf(ctx, "Running (command=%q arguments=%+v)", iptablesSaveCmd, args)
+	cmd := saveRestoreCommand(ctx, iptablesSaveCmd, args...)
+	cmd.Stdout = buffer
 
 	stderrBuffer := bytes.NewBuffer(nil)
-	cmd.SetStderr(stderrBuffer)
+	cmd.Stderr = stderrBuffer
 
 	err := cmd.Run()
 	if err != nil {
@@ -419,15 +434,20 @@ func (runner *runner) Restore(
 	// setup args
 	args := []string{"-T", string(table)}
 
-	return runner.restoreInternal(args, data, flush, counters)
+	return runner.restoreInternal(context.Background(), args, data, flush, counters)
 }
 
 // RestoreAll is part of Interface.
-func (runner *runner) RestoreAll(data []byte, flush FlushFlag, counters RestoreCountersFlag) error {
+func (runner *runner) RestoreAll(
+	ctx context.Context,
+	data []byte,
+	flush FlushFlag,
+	counters RestoreCountersFlag,
+) error {
 	// setup args
 	args := make([]string, 0)
 
-	return runner.restoreInternal(args, data, flush, counters)
+	return runner.restoreInternal(ctx, args, data, flush, counters)
 }
 
 type iptablesLocker interface {
@@ -436,6 +456,7 @@ type iptablesLocker interface {
 
 // restoreInternal is the shared part of Restore/RestoreAll.
 func (runner *runner) restoreInternal(
+	ctx context.Context,
 	args []string,
 	data []byte,
 	flush FlushFlag,
@@ -476,14 +497,9 @@ func (runner *runner) restoreInternal(
 	// run the command and return the output or an error including the output and error
 	fullArgs := append(runner.restoreWaitFlag, args...) //nolint:gocritic
 	iptablesRestoreCmd := iptablesRestoreCommand(runner.protocol)
-	log.Debugf(
-		context.Background(),
-		"Running (command=%q arguments=%q)",
-		iptablesRestoreCmd,
-		fullArgs,
-	)
-	cmd := runner.exec.Command(iptablesRestoreCmd, fullArgs...)
-	cmd.SetStdin(bytes.NewBuffer(data))
+	log.Debugf(ctx, "Running (command=%q arguments=%q)", iptablesRestoreCmd, fullArgs)
+	cmd := saveRestoreCommand(ctx, iptablesRestoreCmd, fullArgs...)
+	cmd.Stdin = bytes.NewReader(data)
 
 	b, err := cmd.CombinedOutput()
 	if err != nil {
