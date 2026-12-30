@@ -74,7 +74,21 @@
 - block:
     - name: run integration tests
       become: yes
-      shell: make localintegration 2>&1 > /tmp/artifacts/testout.txt
+      # The JUnit reports written by test/test_runner.sh into TEST_REPORT_DIR
+      # (set in vars.yml) are copied to /tmp/artifacts before exiting with the
+      # make return code, so that they are gathered by CI even when the tests
+      # fail. Their junit*.xml names make the CI test summary show the real
+      # test results instead of only the ci-operator step graph.
+      shell: |
+        make localintegration > /tmp/artifacts/testout.txt 2>&1
+        rc=$?
+        for suite in parallel serial; do
+          report="/tmp/artifacts/test-reports/${suite}/report.xml"
+          if [ -f "$report" ]; then
+            cp "$report" "/tmp/artifacts/junit-integration-${suite}.xml"
+          fi
+        done
+        exit $rc
       args:
         executable: /bin/bash
         chdir: "{{ ansible_env.GOPATH }}/src/github.com/cri-o/cri-o"
