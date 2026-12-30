@@ -92,6 +92,10 @@ func (s *Server) StartContainer(
 	hooks := s.hooksRetriever.Get(ctx, sandbox.RuntimeHandler(), sandbox.Annotations())
 
 	defer func() {
+		// Detach from client request cancellation/timeout so cleanup, runtime
+		// deletion, and state persistence run to completion even if the request
+		// context was canceled or timed out, while preserving trace and log context.
+		cleanupCtx := context.WithoutCancel(ctx)
 		// if the call to StartContainer fails below we still want to fill
 		// some fields of a container status. In particular, we're going to
 		// adjust container started/finished time and set an error to be
@@ -100,28 +104,53 @@ func (s *Server) StartContainer(
 			c.SetStartFailed(retErr)
 
 			if hooks != nil {
-				if err := hooks.PreStop(ctx, c, sandbox); err != nil {
-					log.Warnf(ctx, "Failed to run pre-stop hook for container %q: %v", c.ID(), err)
+				if err := hooks.PreStop(cleanupCtx, c, sandbox); err != nil {
+					log.Warnf(
+						cleanupCtx,
+						"Failed to run pre-stop hook for container %q: %v",
+						c.ID(),
+						err,
+					)
 				}
 			}
 
-			if err := s.nri.stopContainer(ctx, sandbox, c); err != nil {
-				log.Warnf(ctx, "NRI stop failed for container %q: %v", c.ID(), err)
+			if err := s.nri.stopContainer(cleanupCtx, sandbox, c); err != nil {
+				log.Warnf(cleanupCtx, "NRI stop failed for container %q: %v", c.ID(), err)
+			}
+
+			// The post-stop cleanup retries a failed runtime delete until it
+			// works, so wait for it only until the request deadline. It keeps
+			// running after that, and RemoveContainer waits for it.
+			removeCtx := cleanupCtx
+
+			if deadline, ok := ctx.Deadline(); ok {
+				var cancel context.CancelFunc
+
+				removeCtx, cancel = context.WithDeadline(cleanupCtx, deadline)
+				defer cancel()
 			}
 
 			// The start failed, so kill the container right away instead of
 			// waiting for a graceful stop until the request times out.
-			if err := s.removeContainerInPod(ctx, sandbox, c, 0); err != nil {
-				log.Warnf(ctx, "Failed to delete container in runtime %s: %v", c.ID(), err)
+			if err := s.removeContainerInPod(removeCtx, sandbox, c, 0); err != nil {
+				log.Warnf(cleanupCtx, "Failed to delete container in runtime %s: %v", c.ID(), err)
 			} else {
 				// RemoveContainer will not find the container any more,
 				// so close its seccomp notifier here.
-				s.removeSeccompNotifier(ctx, c)
+				s.removeSeccompNotifier(cleanupCtx, c)
+			}
+
+			// The container failed to start, so report it as exited even if
+			// its removal failed.
+			c.SetPostStopDone()
+		} else {
+			if err := s.Runtime().UpdateContainerStatus(cleanupCtx, c); err != nil {
+				log.Warnf(cleanupCtx, "Error updating the container status %q: %v", c.ID(), err)
 			}
 		}
 
-		if err := s.ContainerStateToDiskWithUpdate(ctx, c); err != nil {
-			log.Warnf(ctx, "Unable to write containers %s state to disk: %v", c.ID(), err)
+		if err := s.ContainerStateToDisk(cleanupCtx, c); err != nil {
+			log.Warnf(cleanupCtx, "Unable to write containers %s state to disk: %v", c.ID(), err)
 		}
 	}()
 

@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -471,3 +472,55 @@ func verifyContainerNotStopped(sut *oci.Container) {
 func inSeconds(d int64) time.Duration {
 	return time.Duration(d) * time.Second
 }
+
+var _ = t.Describe("DeleteContainer", func() {
+	It("should not block State while the runtime deletes the container", func() {
+		// Given
+		sut := getTestContainer()
+		sut.SetState(&oci.ContainerState{})
+
+		// A runtime delete which waits, like one with a slow poststop hook.
+		dir := t.MustTempDir("delete")
+		started := filepath.Join(dir, "started")
+		release := filepath.Join(dir, "release")
+
+		runner := runnerMock.NewMockCommandRunner(mockCtrl)
+		cmdrunner.SetMocked(runner)
+
+		defer cmdrunner.ResetPrependedCmd()
+
+		runner.EXPECT().Command(gomock.Any(), gomock.Any()).Return(exec.Command(
+			"sh", "-c", "touch "+started+"; until [ -e "+release+" ]; do sleep 0.01; done",
+		))
+
+		cfg, err := libconfig.DefaultConfig()
+		Expect(err).ToNot(HaveOccurred())
+
+		cfg.ContainerAttachSocketDir = t.MustTempDir("attach-socket")
+		r, err := oci.New(cfg)
+		Expect(err).ToNot(HaveOccurred())
+
+		r.SetRuntimeImpl(sut.ID(), oci.NewRuntimeOCI(r, &libconfig.RuntimeHandler{}))
+
+		deleted := make(chan error, 1)
+
+		go func() { deleted <- r.DeleteRuntimeContainer(context.Background(), sut) }()
+
+		Eventually(started).Should(BeAnExistingFile())
+
+		// When
+		stateRead := make(chan struct{})
+
+		go func() {
+			sut.State()
+			close(stateRead)
+		}()
+
+		// Then
+		Eventually(stateRead).Should(BeClosed())
+		Expect(deleted).ToNot(Receive())
+
+		Expect(os.WriteFile(release, nil, 0o600)).To(Succeed())
+		Eventually(deleted).Should(Receive(BeNil()))
+	})
+})
