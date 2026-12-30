@@ -135,6 +135,11 @@ function run_bats() {
     mkdir -p "$dir/outputs"
     execute bats --report-formatter junit --output "$dir" \
         --gather-test-outputs-in "$dir/outputs" "$@" || status=$?
+    # Bats reports the test files as "./name.bats" when they got passed as the
+    # default "." directory. Strip the prefix for readable CI summaries.
+    if [[ -f "$dir/report.xml" ]]; then
+        sed -i -E 's/((name|classname)=")\.\//\1/' "$dir/report.xml"
+    fi
     find "$dir/outputs" -type f ! -name '[0-9]*-try[0-9]*-*' -delete
     for file in "$dir"/outputs/*; do
         target="${file%/*}/$(basename "$file" | tr '":<>|*?' _)"
