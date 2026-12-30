@@ -17,6 +17,9 @@ import (
 
 // SetState sets the container state.
 func (c *Container) SetState(state *ContainerState) {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+
 	c.state = state
 }
 
@@ -32,7 +35,7 @@ func (c *Container) SetStateAndSpoofPid(state *ContainerState) {
 		state.SetInitPid(state.Pid) //nolint:errcheck // error not relevant in test setup
 	}
 
-	c.state = state
+	c.SetState(state)
 }
 
 type RuntimeOCI struct {

@@ -133,9 +133,7 @@ func (s *Server) startSeccompNotifierWatcher(ctx context.Context) error {
 				notifier.OnExpired(func() {
 					log.Infof(ctx, "Seccomp notifier timer expired, stopping container %s", id)
 
-					state := ctr.StateNoLock()
-					state.SeccompKilled = true
-					state.Error = "Used forbidden syscalls: " + usedSyscalls
+					ctr.SetSeccompKilled("Used forbidden syscalls: " + usedSyscalls)
 
 					if err := s.stopContainer(context.Background(), ctr, 0); err != nil {
 						log.Errorf(ctx, "Unable to stop container %s: %v", id, err)

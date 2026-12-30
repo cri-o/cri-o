@@ -52,7 +52,7 @@ func (s *Server) stopPodSandbox(ctx context.Context, sb *sandbox.Sandbox) error 
 	errorGroup := &errgroup.Group{}
 
 	for _, ctr := range sb.Containers().List() {
-		if ctr.State().Status == oci.ContainerStateStopped {
+		if ctr.StateWithOpLock().Status == oci.ContainerStateStopped {
 			continue
 		}
 

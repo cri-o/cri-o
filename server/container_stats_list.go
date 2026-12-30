@@ -54,7 +54,7 @@ func (s *Server) listContainerStats(
 ) ([]*types.ContainerStats, error) {
 	ctrList, err := s.ContainerServer.ListContainers(
 		func(container *oci.Container) bool {
-			return container.StateNoLock().Status != oci.ContainerStateStopped
+			return container.Status() != oci.ContainerStateStopped
 		},
 	)
 	if err != nil {

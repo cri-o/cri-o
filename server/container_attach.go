@@ -74,7 +74,7 @@ func (s *StreamService) Attach(
 		return err
 	}
 
-	cState := c.State()
+	cState := c.StateWithOpLock()
 	if cState.Status != oci.ContainerStateRunning && cState.Status != oci.ContainerStateCreated {
 		return errors.New("container is not created or running")
 	}
