@@ -318,6 +318,9 @@ func (s *Server) tearDownPodNetwork(
 	stopCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 
+	// Keep the plugin for this call only. A cancelled worker must not go
+	// back to the manager after waiting for hostport removal or DEL.
+	plugin := s.config.CNIPlugin()
 	if err := s.hostportManager.Remove(stopCtx, pod.ID, ports); err != nil {
 		log.Warnf(ctx, "Failed to remove hostport for sandbox %s: %v", pod.ID, err)
 	}
@@ -326,7 +329,7 @@ func (s *Server) tearDownPodNetwork(
 		return err
 	}
 
-	if err := s.config.CNIPlugin().TearDownPodWithContext(stopCtx, *pod); err != nil {
+	if err := plugin.TearDownPodWithContext(stopCtx, *pod); err != nil {
 		return fmt.Errorf(
 			"network teardown failed for pod sandbox %s(%s): %w",
 			pod.Name,

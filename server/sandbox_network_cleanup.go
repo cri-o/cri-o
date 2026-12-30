@@ -55,6 +55,12 @@ func (s *Server) cleanupNetwork(ctx context.Context, task *pendingNetworkCleanup
 			return err
 		}
 
+		// A plugin may report success after its caller has been cancelled.
+		// Leave the checkpoint and pins for the next daemon in that case.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
 		task.DELComplete = true
 		if task.sb != nil {
 			if err := task.sb.SetNetworkStopped(ctx, false); err != nil {
@@ -66,14 +72,26 @@ func (s *Server) cleanupNetwork(ctx context.Context, task *pendingNetworkCleanup
 	if task.removeNamespaces != nil {
 		// If namespace removal fails, restart should resume at this step.
 		if task.path != "" {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+
 			if err := s.saveNetworkCleanup(task); err != nil {
 				return err
 			}
 		}
 
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
 		if err := task.removeNamespaces(); err != nil {
 			return err
 		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	if task.path != "" {
@@ -93,6 +111,7 @@ type networkCleanupQueue struct {
 	queue   workqueue.TypedRateLimitingInterface[*pendingNetworkCleanup]
 	cancel  context.CancelFunc
 	workers sync.WaitGroup
+	drained chan struct{}
 }
 
 func (s *Server) enqueueNetworkCleanup(task *pendingNetworkCleanup) {
@@ -156,7 +175,7 @@ func (s *Server) processNetworkCleanup(
 		queue.Forget(task)
 	}
 
-	return true
+	return ctx.Err() == nil
 }
 
 func (s *Server) stopNetworkCleanup() {
@@ -164,12 +183,31 @@ func (s *Server) stopNetworkCleanup() {
 
 	c.mu.Lock()
 
-	c.closed = true
-	if c.queue != nil {
+	if !c.closed && c.queue != nil {
 		c.cancel()
 		c.queue.ShutDown()
+		c.drained = make(chan struct{})
+
+		go func() {
+			c.workers.Wait()
+			close(c.drained)
+		}()
 	}
+
+	c.closed = true
+	drained := c.drained
 	c.mu.Unlock()
 
-	c.workers.Wait()
+	if drained == nil {
+		return
+	}
+
+	// CNI RawExec can still be draining inherited pipes after cancellation.
+	// The manager stops polling but does not close the in-flight plugin.
+	// A late DEL cannot start another operation or change the checkpoint.
+	select {
+	case <-drained:
+	case <-time.After(2 * time.Second):
+		log.Warnf(context.Background(), "Network cleanup still pending at shutdown")
+	}
 }
