@@ -56,9 +56,6 @@ func (s *SeccompOCIArtifact) TryPull(
 		baseKey := strings.TrimSuffix(key, "/POD")
 		log.Infof(ctx, "Found pod specific seccomp profile annotation: %s=%s", baseKey, val)
 		profileRef = val
-	} else if val, key, ok := v2.GetAnnotationValueWithKey(imageAnnotations, v2.SeccompProfile); ok {
-		log.Infof(ctx, "Found image specific seccomp profile annotation: %s=%s", key, val)
-		profileRef = val
 	} else if val, key, ok := v2.GetAnnotationValueWithKey(imageAnnotations, containerKey); ok {
 		baseKey := strings.TrimSuffix(key, "/"+containerName)
 		log.Infof(
@@ -77,6 +74,9 @@ func (s *SeccompOCIArtifact) TryPull(
 			baseKey,
 			val,
 		)
+		profileRef = val
+	} else if val, key, ok := v2.GetAnnotationValueWithKey(imageAnnotations, v2.SeccompProfile); ok {
+		log.Infof(ctx, "Found image specific seccomp profile annotation: %s=%s", key, val)
 		profileRef = val
 	}
 

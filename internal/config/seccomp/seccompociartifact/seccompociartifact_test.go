@@ -139,6 +139,46 @@ var _ = t.Describe("SeccompOCIArtifact", func() {
 			Expect(res).To(BeEquivalentTo(testProfileContent))
 		})
 
+		It("should prefer the container specific image annotation over the plain one", func() {
+			// Given
+			gomock.InOrder(
+				implMock.EXPECT().
+					PullData(gomock.Any(), "container-ref", gomock.Any()).
+					Return(testArtifacts, nil),
+			)
+
+			// When
+			res, err := sut.TryPull(context.Background(), "container", nil,
+				map[string]string{
+					v2.SeccompProfile:                "plain-ref",
+					v2.SeccompProfile + "/container": "container-ref",
+				})
+
+			// Then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res).To(BeEquivalentTo(testProfileContent))
+		})
+
+		It("should prefer the pod image annotation over the plain one", func() {
+			// Given
+			gomock.InOrder(
+				implMock.EXPECT().
+					PullData(gomock.Any(), "pod-ref", gomock.Any()).
+					Return(testArtifacts, nil),
+			)
+
+			// When
+			res, err := sut.TryPull(context.Background(), "container", nil,
+				map[string]string{
+					v2.SeccompProfile: "plain-ref",
+					seccompociartifact.SeccompProfilePodAnnotation: "pod-ref",
+				})
+
+			// Then
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res).To(BeEquivalentTo(testProfileContent))
+		})
+
 		It("should not match if container name is different", func() {
 			// Given
 			// When
