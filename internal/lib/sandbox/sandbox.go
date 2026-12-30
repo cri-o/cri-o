@@ -62,17 +62,22 @@ type Sandbox struct {
 	stopMutex          sync.RWMutex
 	// stateMutex protects the use of created, stopped and networkStopped bools
 	// which are all fields that can change at runtime
-	stateMutex        sync.RWMutex
-	created           bool
-	stopped           bool
-	networkStopped    bool
-	privileged        bool
-	hostNetwork       bool
-	podNetwork        types.PodNetwork
-	usernsMode        string
-	containerEnvPath  string
-	podLinuxOverhead  *types.LinuxContainerResources
-	podLinuxResources *types.LinuxContainerResources
+	stateMutex     sync.RWMutex
+	created        bool
+	stopped        bool
+	networkStopped bool
+	// networkStopAttempts counts consecutive failed CNI DEL attempts. It
+	// only controls when StopPodSandbox stops blocking on teardown; it
+	// never marks the network stopped and is reset on success. Losing it
+	// on restart is safe because networkStopped remains false.
+	networkStopAttempts int
+	privileged          bool
+	hostNetwork         bool
+	podNetwork          types.PodNetwork
+	usernsMode          string
+	containerEnvPath    string
+	podLinuxOverhead    *types.LinuxContainerResources
+	podLinuxResources   *types.LinuxContainerResources
 }
 
 // DefaultShmSize is the default shm size.
@@ -404,6 +409,8 @@ func (s *Sandbox) SetNetworkStopped(ctx context.Context, createFile bool) error 
 	}
 
 	s.networkStopped = true
+
+	s.networkStopAttempts = 0
 	if createFile {
 		if err := s.createFileInInfraDir(ctx, sbNetworkStoppedFilename); err != nil {
 			return fmt.Errorf(
@@ -414,6 +421,26 @@ func (s *Sandbox) SetNetworkStopped(ctx context.Context, createFile bool) error 
 	}
 
 	return nil
+}
+
+// RecordNetworkStopAttempt increments and returns the count of
+// consecutive failed network teardown attempts.
+func (s *Sandbox) RecordNetworkStopAttempt() int {
+	s.stateMutex.Lock()
+	defer s.stateMutex.Unlock()
+
+	s.networkStopAttempts++
+
+	return s.networkStopAttempts
+}
+
+// NetworkStopAttempts returns the count of consecutive failed network
+// teardown attempts since the last successful teardown.
+func (s *Sandbox) NetworkStopAttempts() int {
+	s.stateMutex.RLock()
+	defer s.stateMutex.RUnlock()
+
+	return s.networkStopAttempts
 }
 
 // SetContainerEnvFile sets the container environment file.

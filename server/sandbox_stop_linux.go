@@ -39,11 +39,24 @@ func (s *Server) stopPodSandbox(ctx context.Context, sb *sandbox.Sandbox) error 
 	}
 
 	// Clean up sandbox networking and close its network namespace.
-	if err := s.networkStop(ctx, sb); err != nil {
-		return err
-	}
+	// A failed DEL must not skip stopping the containers: record the
+	// error, stop everything else, and decide at the end whether to
+	// report it or defer network cleanup. NetworkStopped stays false
+	// on failure, so every later Stop or Remove retries DEL, including
+	// an attempt after deferral once the plugin recovers.
+	networkErr := s.networkStop(ctx, sb)
 
 	if sb.Stopped() {
+		if networkErr == nil {
+			if err := sb.RemoveManagedNamespaces(); err != nil {
+				return fmt.Errorf("unable to remove managed namespaces: %w", err)
+			}
+		}
+
+		if networkErr != nil && !s.networkCleanupDeferred(sb, networkErr) {
+			return networkErr
+		}
+
 		log.Infof(ctx, "Stopped pod sandbox (already stopped): %s", sb.ID())
 
 		return nil
@@ -98,7 +111,14 @@ func (s *Server) stopPodSandbox(ctx context.Context, sb *sandbox.Sandbox) error 
 		return fmt.Errorf("failed to stop infra container for pod sandbox %s: %w", sb.ID(), err)
 	}
 
-	if err := sb.RemoveManagedNamespaces(); err != nil {
+	// While DEL is still pending, keep the netns for the retry and
+	// remove only the other managed namespaces.
+	removeNamespaces := sb.RemoveManagedNamespaces
+	if networkErr != nil {
+		removeNamespaces = sb.RemoveManagedNamespacesExceptNet
+	}
+
+	if err := removeNamespaces(); err != nil {
 		return fmt.Errorf("unable to remove managed namespaces: %w", err)
 	}
 
@@ -120,6 +140,21 @@ func (s *Server) stopPodSandbox(ctx context.Context, sb *sandbox.Sandbox) error 
 			ctx,
 			sb.InfraContainer(),
 			types.ContainerEventType_CONTAINER_STOPPED_EVENT,
+		)
+	}
+
+	if networkErr != nil {
+		if !s.networkCleanupDeferred(sb, networkErr) {
+			return networkErr
+		}
+
+		log.Errorf(
+			ctx,
+			"Deferring network cleanup for pod sandbox %s(%s) after %d failed attempts; RemovePodSandbox will keep retrying DEL: %v",
+			sb.Name(),
+			sb.ID(),
+			sb.NetworkStopAttempts(),
+			networkErr,
 		)
 	}
 

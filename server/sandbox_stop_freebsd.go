@@ -22,11 +22,19 @@ func (s *Server) stopPodSandbox(ctx context.Context, sb *sandbox.Sandbox) error 
 	defer stopMutex.Unlock()
 
 	// Clean up sandbox networking and close its network namespace.
-	if err := s.networkStop(ctx, sb); err != nil {
-		return err
-	}
+	networkErr := s.networkStop(ctx, sb)
 
 	if sb.Stopped() {
+		if networkErr == nil {
+			if err := sb.RemoveManagedNamespaces(); err != nil {
+				return fmt.Errorf("unable to remove managed namespaces: %w", err)
+			}
+		}
+
+		if networkErr != nil && !s.networkCleanupDeferred(sb, networkErr) {
+			return networkErr
+		}
+
 		log.Infof(ctx, "Stopped pod sandbox (already stopped): %s", sb.ID())
 		return nil
 	}
@@ -70,11 +78,21 @@ func (s *Server) stopPodSandbox(ctx context.Context, sb *sandbox.Sandbox) error 
 	}
 
 	podInfraContainer := sb.InfraContainer()
-	if err := s.stopContainer(ctx, podInfraContainer, totalTimeout); err != nil && !errors.Is(err, storage.ErrContainerUnknown) && !errors.Is(err, oci.ErrContainerStopped) {
+	if err := s.stopContainer(
+		ctx,
+		podInfraContainer,
+		totalTimeout,
+	); err != nil && !errors.Is(err, storage.ErrContainerUnknown) &&
+		!errors.Is(err, oci.ErrContainerStopped) {
 		return fmt.Errorf("failed to stop infra container for pod sandbox %s: %w", sb.ID(), err)
 	}
 
-	if err := sb.RemoveManagedNamespaces(); err != nil {
+	removeNamespaces := sb.RemoveManagedNamespaces
+	if networkErr != nil {
+		removeNamespaces = sb.RemoveManagedNamespacesExceptNet
+	}
+
+	if err := removeNamespaces(); err != nil {
 		return fmt.Errorf("unable to remove managed namespaces: %w", err)
 	}
 
@@ -89,6 +107,21 @@ func (s *Server) stopPodSandbox(ctx context.Context, sb *sandbox.Sandbox) error 
 	log.Infof(ctx, "Stopped pod sandbox: %s", sb.ID())
 	sb.SetStopped(ctx, true)
 	s.generateCRIEvent(ctx, sb.InfraContainer(), types.ContainerEventType_CONTAINER_STOPPED_EVENT)
+
+	if networkErr != nil {
+		if !s.networkCleanupDeferred(sb, networkErr) {
+			return networkErr
+		}
+
+		log.Errorf(
+			ctx,
+			"Deferring network cleanup for pod sandbox %s(%s) after %d failed attempts; RemovePodSandbox will keep retrying DEL: %v",
+			sb.Name(),
+			sb.ID(),
+			sb.NetworkStopAttempts(),
+			networkErr,
+		)
+	}
 
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"go.podman.io/storage"
 	"go.podman.io/storage/pkg/truncindex"
@@ -119,7 +120,12 @@ func (s *Server) removeContainerInPod(
 	s.ReleaseContainerName(ctx, c.Name())
 	s.removeContainer(ctx, c)
 
-	if err := s.ContainerServer.CtrIDIndex().Delete(c.ID()); err != nil {
+	// Tolerate an already-deleted index entry: a previous partial
+	// removal may have deleted it before failing later, and the retry
+	// must be able to finish instead of failing with "no such id".
+	if err := s.ContainerServer.CtrIDIndex().Delete(c.ID()); err != nil &&
+		!errors.Is(err, truncindex.ErrNotExist) &&
+		!strings.Contains(err.Error(), noSuchID) {
 		return fmt.Errorf(
 			"failed to delete container %s in pod sandbox %s from index: %w",
 			c.Name(),

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
+	"go.podman.io/storage/pkg/truncindex"
 	types "k8s.io/cri-api/pkg/apis/runtime/v1"
 
 	"github.com/cri-o/cri-o/internal/lib/sandbox"
@@ -65,6 +67,20 @@ func (s *Server) removePodSandbox(ctx context.Context, sb *sandbox.Sandbox) erro
 		}
 	}
 
+	// Cleanup network resources before deleting anything a DEL retry
+	// needs to find this sandbox again. Unlike StopPodSandbox, removal
+	// never defers past a failed DEL, and the infra container, its
+	// container ID index entry, the sandbox record and the pod ID
+	// index entry must all survive until DEL succeeds: deleting the
+	// infra index entry first made a later RemovePodSandbox fail with
+	// "no such id" in removeContainerInPod before it ever reached
+	// networkStop, so a plugin recovering on that attempt could no
+	// longer release the allocation. The kubelet retries
+	// RemovePodSandbox with backoff, and each retry issues DEL again.
+	if err := s.networkStop(ctx, sb); err != nil {
+		return fmt.Errorf("stop pod network: %w", err)
+	}
+
 	if err := sb.UnmountShm(ctx); err != nil {
 		return fmt.Errorf("unable to unmount SHM: %w", err)
 	}
@@ -84,11 +100,6 @@ func (s *Server) removePodSandbox(ctx context.Context, sb *sandbox.Sandbox) erro
 		}
 	}
 
-	// Cleanup network resources for this pod
-	if err := s.networkStop(ctx, sb); err != nil {
-		return fmt.Errorf("stop pod network: %w", err)
-	}
-
 	if err := sb.RemoveManagedNamespaces(); err != nil {
 		return fmt.Errorf("unable to remove managed namespaces: %w", err)
 	}
@@ -99,7 +110,9 @@ func (s *Server) removePodSandbox(ctx context.Context, sb *sandbox.Sandbox) erro
 		log.Warnf(ctx, "Failed to remove sandbox: %v", err)
 	}
 
-	if err := s.ContainerServer.PodIDIndex().Delete(sb.ID()); err != nil {
+	if err := s.ContainerServer.PodIDIndex().Delete(sb.ID()); err != nil &&
+		!errors.Is(err, truncindex.ErrNotExist) &&
+		!strings.Contains(err.Error(), noSuchID) {
 		return fmt.Errorf("failed to delete pod sandbox %s from index: %w", sb.ID(), err)
 	}
 

@@ -2,11 +2,10 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	cnitypes "github.com/containernetworking/cni/pkg/types"
@@ -22,7 +21,13 @@ import (
 )
 
 const (
-	cacheDir = "/var/lib/cni/results"
+	// maxNetworkStopAttempts bounds how many consecutive failed DEL
+	// attempts StopPodSandbox reports as an error before deferring
+	// network cleanup. Deferral never marks the network stopped:
+	// RemovePodSandbox and any later Stop keep issuing DEL, so a
+	// plugin that recovers on the next attempt still releases the
+	// allocation.
+	maxNetworkStopAttempts = 5
 )
 
 // networkStart sets up the sandbox's network and returns the pod IP on success
@@ -249,7 +254,8 @@ func (s *Server) networkStop(ctx context.Context, sb *sandbox.Sandbox) error {
 
 	// Check if the network namespace file exists and is valid before attempting CNI teardown.
 	// If the file doesn't exist or is invalid, we should still attempt CNI teardown using cached information
-	// to prevent IP leaks, but we'll mark the network as stopped regardless of the outcome.
+	// to prevent IP leaks. The network is only marked stopped after a
+	// successful teardown, so a failed DEL stays retryable.
 	netnsValid := true
 
 	if podNetwork.NetNS == "" {
@@ -295,22 +301,6 @@ func (s *Server) networkStop(ctx context.Context, sb *sandbox.Sandbox) error {
 
 	// Always attempt CNI teardown to prevent IP leaks, even if netns is invalid.
 	if err := s.config.CNIPlugin().TearDownPodWithContext(stopCtx, podNetwork); err != nil {
-		if !netnsValid {
-			// This is expected when the network namespace is missing/invalid.
-			log.Debugf(
-				ctx,
-				"CNI teardown failed due to missing/invalid network namespace for pod sandbox %s(%s): %v",
-				sb.Name(),
-				sb.ID(),
-				err,
-			)
-
-			// Clean up CNI result files even when NetNS is invalid.
-			s.cleanupCNIResultFiles(ctx, sb.ID())
-
-			return sb.SetNetworkStopped(ctx, true)
-		}
-
 		log.Warnf(
 			ctx,
 			"Failed to destroy network for pod sandbox %s(%s): %v",
@@ -319,28 +309,19 @@ func (s *Server) networkStop(ctx context.Context, sb *sandbox.Sandbox) error {
 			err,
 		)
 
-		// If the network namespace exists but CNI teardown failed, try to clean it up.
-		if podNetwork.NetNS != "" && netnsValid {
-			if _, statErr := os.Stat(podNetwork.NetNS); statErr == nil {
-				// Clean up the netns file since CNI teardown failed.
-				s.cleanupNetns(ctx, podNetwork.NetNS, sb)
-			}
-		}
-
-		// Clean up CNI result files if CNI teardown failed.
-		s.cleanupCNIResultFiles(ctx, sb.ID())
-
-		// Even if CNI teardown failed, mark network as stopped to prevent retry loops.
-		if setErr := sb.SetNetworkStopped(ctx, true); setErr != nil {
-			log.Warnf(
+		if !netnsValid {
+			log.Debugf(
 				ctx,
-				"Failed to set network stopped for pod sandbox %s(%s): %v",
+				"Network namespace was missing or invalid for pod sandbox %s(%s)",
 				sb.Name(),
 				sb.ID(),
-				setErr,
 			)
 		}
-
+		// Preserve all retry state: NetworkStopped stays false, the
+		// netns and the CNI result files are kept, and the attempt is
+		// only counted so StopPodSandbox can eventually defer cleanup
+		// without giving up on it.
+		s.recordNetworkStopAttempt(sb)
 		return fmt.Errorf(
 			"network teardown failed for pod sandbox %s(%s): %w",
 			sb.Name(),
@@ -352,31 +333,52 @@ func (s *Server) networkStop(ctx context.Context, sb *sandbox.Sandbox) error {
 	return sb.SetNetworkStopped(ctx, true)
 }
 
-// cleanupCNIResultFiles removes CNI result files for a given container ID.
-// This is called when CNI teardown fails to prevent stale result files from accumulating.
-func (s *Server) cleanupCNIResultFiles(ctx context.Context, containerID string) {
-	entries, err := os.ReadDir(cacheDir)
-	if err != nil {
-		log.Warnf(ctx, "Failed to read CNI cache directory %s: %v", cacheDir, err)
+// recordNetworkStopAttempt counts one failed DEL attempt and returns
+// the consecutive failure count.
+func (s *Server) recordNetworkStopAttempt(sb *sandbox.Sandbox) int {
+	return sb.RecordNetworkStopAttempt()
+}
 
-		return
+// isPermanentCNIDeleteError reports whether DEL failed for a reason
+// that cannot clear until an operator fixes the CNI configuration.
+// It only accelerates deferral in StopPodSandbox; it never marks the
+// network stopped, and RemovePodSandbox keeps retrying DEL, so fixing
+// the configuration still releases the allocation on a later attempt.
+// Untyped errors are treated as transient because ocicni does not
+// preserve a typed cause for delegate failures.
+func isPermanentCNIDeleteError(err error) bool {
+	var cniErr *cnitypes.Error
+	if !errors.As(err, &cniErr) {
+		return false
 	}
 
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.Contains(entry.Name(), containerID) {
-			filePath := filepath.Join(cacheDir, entry.Name())
-			if err := os.Remove(filePath); err != nil {
-				log.Warnf(ctx, "Failed to remove CNI result file %s: %v", filePath, err)
-			} else {
-				log.Infof(
-					ctx,
-					"Cleaned up CNI result file %s for container %s",
-					entry.Name(),
-					containerID,
-				)
-			}
-		}
+	switch cniErr.Code {
+	case cnitypes.ErrIncompatibleCNIVersion,
+		cnitypes.ErrUnsupportedField,
+		cnitypes.ErrInvalidEnvironmentVariables,
+		cnitypes.ErrDecodingFailure,
+		cnitypes.ErrInvalidNetworkConfig:
+		return true
+	default:
+		return false
 	}
+}
+
+// networkCleanupDeferred reports whether StopPodSandbox may stop
+// blocking on a failed DEL. The sandbox containers are already
+// stopped at that point; network cleanup ownership passes to the
+// kubelet's RemovePodSandbox retries, which keep issuing DEL
+// because NetworkStopped is still false. After a CRI-O restart a
+// successfully restored sandbox likewise waits for the kubelet's
+// next Stop or Remove: startup only proactively retries DEL for
+// deletedPods whose restore failed, and networkGC skips known pods.
+func (s *Server) networkCleanupDeferred(sb *sandbox.Sandbox, err error) bool {
+	if err == nil {
+		return false
+	}
+
+	return sb.NetworkStopAttempts() >= maxNetworkStopAttempts ||
+		isPermanentCNIDeleteError(err)
 }
 
 func (s *Server) newPodNetwork(
