@@ -476,9 +476,9 @@ github.com/google/nftables/xt
 # github.com/google/pprof v0.0.0-20261207092506-5fc685c84086
 ## explicit; go 1.26.0
 github.com/google/pprof/profile
-# github.com/google/renameio v1.0.1
-## explicit; go 1.13
-github.com/google/renameio
+# github.com/google/renameio/v2 v2.0.2
+## explicit; go 1.25
+github.com/google/renameio/v2
 # github.com/google/uuid v1.6.0
 ## explicit
 github.com/google/uuid

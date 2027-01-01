@@ -13,7 +13,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/blang/semver/v4"
-	"github.com/google/renameio"
+	"github.com/google/renameio/v2"
 	json "github.com/json-iterator/go"
 	"github.com/sirupsen/logrus"
 	"go.podman.io/common/pkg/apparmor"
@@ -125,7 +125,24 @@ func writeVersionFile(file, gitCommit, version string) error {
 		return err
 	}
 
-	return renameio.WriteFile(file, j, 0o644)
+	// Use NewPendingFile and Chmod instead of WriteFile so existing file
+	// permissions do not override the fixed 0o644 mode, and register Cleanup
+	// before Chmod so the temp file is removed on error.
+	t, err := renameio.NewPendingFile(file)
+	if err != nil {
+		return err
+	}
+	defer t.Cleanup()
+
+	if err := t.Chmod(0o644); err != nil {
+		return err
+	}
+
+	if _, err := t.Write(j); err != nil {
+		return err
+	}
+
+	return t.CloseAtomicallyReplace()
 }
 
 // parseVersionConstant parses versionString into a semver.Version.
