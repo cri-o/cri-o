@@ -537,6 +537,15 @@ func (g ginkgoErrors) MultipleEntryBodyFunctionsForTable(cl CodeLocation) error 
 	}
 }
 
+func (g ginkgoErrors) MissingBodyFunctionForTable(cl CodeLocation) error {
+	return GinkgoError{
+		Heading:      "DescribeTable is missing its body function",
+		Message:      "DescribeTable needs a function to call for each Entry in the table, but none was passed in.",
+		CodeLocation: cl,
+		DocLink:      "table-specs",
+	}
+}
+
 func (g ginkgoErrors) InvalidEntryDescription(cl CodeLocation) error {
 	return GinkgoError{
 		Heading:      "Invalid Entry description",
@@ -715,6 +724,13 @@ func (g ginkgoErrors) InvalidOutputInterceptorModeConfiguration(value string) er
 	return GinkgoError{
 		Heading: fmt.Sprintf("Invalid value '%s' for --output-interceptor-mode.", value),
 		Message: "You must choose one of 'dup', 'swap', or 'none'.",
+	}
+}
+
+func (g ginkgoErrors) InvalidOutputCaptureLimitConfiguration(value string) error {
+	return GinkgoError{
+		Heading: fmt.Sprintf("Invalid value '%s' for --output-capture-limit.", value),
+		Message: "Pass a size in bytes, optionally followed by B, KB, MB or GB (e.g. 512KB or 10MB), or 0 for no limit.",
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -34,7 +35,7 @@ func BuildGenerateCommand() command.Command {
 				Usage:         "If specified, generate will use the contents of the file passed as data to be rendered in the test file template"},
 			{Name: "tags", KeyPath: "Tags",
 				UsageArgument: "build-tags",
-				Usage:         "If specified, generate will create a test file that uses the given build tags (i.e. `--tags e2e,!unit` will add `//go:build e2e,!unit`)"},
+				Usage:         "If specified, generate will create a test file that uses the given build tags (i.e. `--tags e2e,!unit` will add `//go:build e2e && !unit`)"},
 		},
 		&conf,
 		types.GinkgoFlagSections{},
@@ -76,6 +77,7 @@ type specData struct {
 }
 
 func generateTestFiles(conf GeneratorsConfig, args []string) {
+	useDefaultTemplate(&conf, "generate.tmpl")
 	subjects := args
 	if len(subjects) == 0 {
 		subjects = []string{""}
@@ -123,15 +125,13 @@ func generateTestFileForSubject(subject string, conf GeneratorsConfig) {
 		fmt.Printf("Generating ginkgo test for %s in:\n  %s\n", data.Subject, targetFile)
 	}
 
-	f, err := os.Create(targetFile)
-	command.AbortIfError("Failed to create test file:", err)
-	defer f.Close()
-
+	templateDescription := "test template"
 	var templateText string
 	if conf.CustomTemplate != "" {
 		tpl, err := os.ReadFile(conf.CustomTemplate)
 		command.AbortIfError("Failed to read custom template file:", err)
 		templateText = string(tpl)
+		templateDescription = fmt.Sprintf("test template %s", conf.CustomTemplate)
 		if conf.CustomTemplateData != "" {
 			var tplCustomDataMap map[string]any
 			tplCustomData, err := os.ReadFile(conf.CustomTemplateData)
@@ -151,33 +151,28 @@ func generateTestFileForSubject(subject string, conf GeneratorsConfig) {
 
 	//Setting the option to explicitly fail if template is rendered trying to access missing key
 	specTemplate, err := template.New("spec").Funcs(sprig.TxtFuncMap()).Option("missingkey=error").Parse(templateText)
-	command.AbortIfError("Failed to read parse test template:", err)
+	command.AbortIfError(fmt.Sprintf("Failed to parse %s:", templateDescription), err)
 
 	//Being explicit about failing sooner during template rendering
 	//when accessing custom data rather than during the go fmt command
-	err = specTemplate.Execute(f, data)
-	command.AbortIfError("Failed to render bootstrap template:", err)
+	buf := &bytes.Buffer{}
+	err = specTemplate.Execute(buf, data)
+	command.AbortIfError(fmt.Sprintf("Failed to render %s:", templateDescription), err)
+	writeGeneratedFile(targetFile, buf.Bytes(), "Failed to create test file:")
 	internal.GoFmt(targetFile)
 }
 
 func formatSubject(name string) string {
 	name = strings.ReplaceAll(name, "-", "_")
 	name = strings.ReplaceAll(name, " ", "_")
-	name = strings.Split(name, ".go")[0]
-	name = strings.Split(name, "_test")[0]
+	name = strings.TrimSuffix(name, ".go")
+	name = strings.TrimSuffix(name, "_test")
 	return name
 }
 
 // moduleName returns module name from go.mod from given module root directory
 func moduleName(modRoot string) string {
-	modFile, err := os.Open(filepath.Join(modRoot, "go.mod"))
-	if err != nil {
-		return ""
-	}
-	defer modFile.Close()
-
-	mod := make([]byte, 128)
-	_, err = modFile.Read(mod)
+	mod, err := os.ReadFile(filepath.Join(modRoot, "go.mod"))
 	if err != nil {
 		return ""
 	}
@@ -249,9 +244,9 @@ func getPackageImportPath() string {
 	if modRoot != "" {
 		modName := moduleName(modRoot)
 		if modName != "" {
-			cd := strings.ReplaceAll(workingDir, modRoot, "")
-			cd = strings.ReplaceAll(cd, sep, "/")
-			return modName + cd
+			dir, err := filepath.Rel(modRoot, workingDir)
+			command.AbortIfError("Could not determine package import path:", err)
+			return path.Join(modName, filepath.ToSlash(dir))
 		}
 	}
 

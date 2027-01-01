@@ -30,8 +30,9 @@ with all of Ginkgo in its `go.mod`. Since 1.40.0, releases therefore ship a stri
 - `master` holds the real repository, tests and all. The release commit there is `vX.Y.Z (full)`,
   and it is **not** what the go toolchain resolves.
 - `master-lite` holds the released trees: the same tree with every `_test.go` file deleted and
-  `go.mod` re-tidied, which drops Ginkgo. `scripts/strip-tests.sh` does that, and asserts that the
-  result still builds and no longer requires Ginkgo.
+  `go.mod` re-tidied, which drops Ginkgo and lowers the `go` directive to what the remaining
+  dependencies need. `scripts/strip-tests.sh` does that, and asserts that the result still builds
+  and no longer requires Ginkgo.
 - Each release adds one commit to `master-lite`: a merge whose tree is the stripped tree and whose
   parents are the previous `master-lite` commit and the `vX.Y.Z (full)` commit on `master`. So
   `master-lite`'s history connects to master's, and `git log master-lite` reads as the release
