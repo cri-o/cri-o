@@ -26,7 +26,7 @@
 %global service_name crio
 
 Name: %{repo}
-Version: 1.36.10
+Version: 1.36.11
 Release: 1.ci%{?dist}
 Summary: Kubernetes Container Runtime Interface for OCI-based containers
 License: ASL 2.0
