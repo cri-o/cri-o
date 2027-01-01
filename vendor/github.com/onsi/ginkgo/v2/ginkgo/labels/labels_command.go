@@ -36,7 +36,9 @@ func BuildLabelsCommand() command.Command {
 }
 
 func ListLabels(args []string, cliConfig types.CLIConfig) {
-	suites := internal.FindSuites(args, cliConfig, false).WithoutState(internal.TestSuiteStateSkippedByFilter)
+	internal.VerifyPackagePathsExist(args)
+	// labels compiles nothing and has no --tags, so it keeps the packages that build constraints exclude
+	suites := internal.FindSuites(args, cliConfig, nil, false).WithoutState(internal.TestSuiteStateSkippedByFilter)
 	if len(suites) == 0 {
 		command.AbortWith("Found no test suites")
 	}
@@ -55,19 +57,16 @@ func fetchLabelsFromPackage(packagePath string) []string {
 	parsedPackages, err := parser.ParseDir(fset, packagePath, nil, 0)
 	command.AbortIfError("Failed to parse package source:", err)
 
-	files := []*ast.File{}
 	hasTestPackage := false
-	for key, pkg := range parsedPackages {
-		if strings.HasSuffix(key, "_test") {
-			hasTestPackage = true
-			for _, file := range pkg.Files {
-				files = append(files, file)
-			}
-		}
+	for key := range parsedPackages {
+		hasTestPackage = hasTestPackage || strings.HasSuffix(key, "_test")
 	}
-	if !hasTestPackage {
-		for _, pkg := range parsedPackages {
-			for _, file := range pkg.Files {
+
+	files := []*ast.File{}
+	for key, pkg := range parsedPackages {
+		for path, file := range pkg.Files {
+			// next to a foo_test package, only the test files of package foo can have specs of the suite
+			if !hasTestPackage || strings.HasSuffix(key, "_test") || strings.HasSuffix(path, "_test.go") {
 				files = append(files, file)
 			}
 		}
