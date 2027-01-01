@@ -130,6 +130,17 @@ Dependencies:
 
 			Expect(string(versionBytes)).To(Equal(string(versionConstantJSON)))
 		})
+		It("should restore mode 0644 when rewriting a version file with looser permissions", func() {
+			filename := t.MustTempFile("temp-version-mode-")
+			Expect(os.WriteFile(filename, []byte("old"), 0o666)).NotTo(HaveOccurred())
+			Expect(os.Chmod(filename, 0o666)).NotTo(HaveOccurred())
+
+			Expect(writeVersionFile(filename, "fakeGitCommit", tempVersion)).To(Succeed())
+
+			info, err := os.Stat(filename)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o644)))
+		})
 		It("should create dir for version file", func() {
 			filename := t.MustTempFile("temp-testing-file-")
 			err := writeVersionFile(filename, "", tempVersion)

@@ -125,7 +125,19 @@ func writeVersionFile(file, gitCommit, version string) error {
 		return err
 	}
 
-	return renameio.WriteFile(file, j, 0o644)
+	// Use NewPendingFile with WithStaticPermissions instead of WriteFile so
+	// existing file permissions do not override the fixed 0o644 mode.
+	t, err := renameio.NewPendingFile(file, renameio.WithStaticPermissions(0o644))
+	if err != nil {
+		return err
+	}
+	defer t.Cleanup()
+
+	if _, err := t.Write(j); err != nil {
+		return err
+	}
+
+	return t.CloseAtomicallyReplace()
 }
 
 // parseVersionConstant parses versionString into a semver.Version.
