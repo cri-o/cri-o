@@ -360,3 +360,22 @@ function teardown() {
 	output=$(crictl pods --quiet)
 	[[ -z "${output}" ]]
 }
+
+@test "crio vm runtime removes a created never-started container without hanging" {
+	if [[ $RUNTIME_TYPE != vm ]]; then
+		skip "only applicable to vm runtime type"
+	fi
+
+	start_crio
+
+	pod_id=$(crictl runp "$TESTDATA"/sandbox_config.json)
+	ctr_id=$(crictl create "$pod_id" "$TESTDATA"/container_sleep.json "$TESTDATA"/sandbox_config.json)
+
+	CRICTL_TIMEOUT=15s crictl rm "$ctr_id"
+
+	output=$(crictl ps --id "$ctr_id" --quiet --all)
+	[[ -z "$output" ]]
+
+	crictl stopp "$pod_id"
+	crictl rmp "$pod_id"
+}
