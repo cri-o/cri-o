@@ -13,7 +13,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/blang/semver/v4"
-	"github.com/google/renameio"
+	"github.com/google/renameio/v2"
 	json "github.com/json-iterator/go"
 	"github.com/sirupsen/logrus"
 	"go.podman.io/common/pkg/apparmor"
