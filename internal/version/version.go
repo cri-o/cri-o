@@ -125,13 +125,18 @@ func writeVersionFile(file, gitCommit, version string) error {
 		return err
 	}
 
-	// Use NewPendingFile with WithStaticPermissions instead of WriteFile so
-	// existing file permissions do not override the fixed 0o644 mode.
-	t, err := renameio.NewPendingFile(file, renameio.WithStaticPermissions(0o644))
+	// Use NewPendingFile and Chmod instead of WriteFile so existing file
+	// permissions do not override the fixed 0o644 mode, and register Cleanup
+	// before Chmod so the temp file is removed on error.
+	t, err := renameio.NewPendingFile(file)
 	if err != nil {
 		return err
 	}
 	defer t.Cleanup()
+
+	if err := t.Chmod(0o644); err != nil {
+		return err
+	}
 
 	if _, err := t.Write(j); err != nil {
 		return err
