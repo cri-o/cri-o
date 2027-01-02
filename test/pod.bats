@@ -101,14 +101,15 @@ EOF
 	crictl start "$ctr_id"
 
 	crictl inspectp "$pod_id" | jq -e '.status.network.ip == "" and .status.network.additionalIps == []'
-	crictl exec --sync "$ctr_id" ip -j link | jq -e 'length == 1 and .[0].ifname == "lo" and (.[0].flags | index("UP") != null)'
+	# The kernel can add inactive tunnel interfaces to a new network namespace.
+	crictl exec --sync "$ctr_id" ip -j link | jq -e '[.[] | select(.flags | index("UP")) | .ifname] == ["lo"]'
 	[[ $(crictl exec --sync "$ctr_id" cat /etc/resolv.conf) == "nameserver 127.0.0.1" ]]
 	[[ ! -e "$TESTDIR/cni-commands.log" ]]
 
 	restart_crio
 
 	crictl inspectp "$pod_id" | jq -e '.status.network.ip == "" and .status.network.additionalIps == []'
-	crictl exec --sync "$ctr_id" ip -j link | jq -e 'length == 1 and .[0].ifname == "lo" and (.[0].flags | index("UP") != null)'
+	crictl exec --sync "$ctr_id" ip -j link | jq -e '[.[] | select(.flags | index("UP")) | .ifname] == ["lo"]'
 	crictl stopp "$pod_id"
 	crictl rmp "$pod_id"
 	[[ ! -e "$TESTDIR/cni-commands.log" ]]
